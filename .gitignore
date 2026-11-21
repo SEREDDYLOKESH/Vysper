@@ -7,6 +7,14 @@ node_modules/
 !.env.example
 !env.example
 
+# Local/private app config and runtime settings
+vysper-config.json
+**/vysper-config.json
+*.local.json
+*.local.*.json
+local.settings*.json
+settings.local*.json
+
 # Build outputs
 dist/
 build/
@@ -22,3 +30,4 @@ Thumbs.db
 
 # OCR/runtime artifacts
 eng.traineddata
+

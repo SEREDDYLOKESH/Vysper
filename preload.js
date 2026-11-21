@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   sendAudioChunkForTranscription: (data) => ipcRenderer.send('transcribe-audio-chunk', data),
   sendAudioPCMChunk: (buffer) => ipcRenderer.send('audio-pcm-chunk', buffer),
   processPCMAudioSubmit: (buffer, skill) => ipcRenderer.send('process-pcm-audio-submit', buffer, skill),
+  transcribePcmAudio: (buffer) => ipcRenderer.invoke('transcribe-pcm-audio', buffer),
   onStreamLLMToken: (callback) => ipcRenderer.on('stream-llm-token', callback),
   onStreamChatToken: (callback) => ipcRenderer.on('stream-chat-token', callback),
   onClearResponsePanel: (callback) => ipcRenderer.on('clear-response-panel', callback),
@@ -33,9 +34,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   sendSpeechStatusUpdate: (status) => ipcRenderer.send('speech-status-update', status),
   onSpeechStatusUpdate: (callback) => ipcRenderer.on('speech-status-update', callback),
   userChatSubmit: (text) => ipcRenderer.send('user-chat-submit', text),
+  submitQuestion: (text) => ipcRenderer.invoke('submit-question', text),
+  syncQuestionInput: (payload) => ipcRenderer.send('question-input-sync', payload),
   toggleVoiceRecording: () => ipcRenderer.send('toggle-voice-recording'),
   onStreamChatEnd: (callback) => ipcRenderer.on('stream-chat-end', callback),
   onTriggerMicToggle: (callback) => ipcRenderer.on('trigger-mic-toggle', callback),
+  onVoiceTranscriptionResult: (callback) => ipcRenderer.on('voice-transcription-result', callback),
+  onVoiceTranscriptionError: (callback) => ipcRenderer.on('voice-transcription-error', callback),
+  onQuestionInputSync: (callback) => ipcRenderer.on('question-input-sync', callback),
+  onSubmitQuestionTrigger: (callback) => ipcRenderer.on('submit-question-trigger', callback),
   
   // Window management
   showAllWindows: () => ipcRenderer.invoke('show-all-windows'),
@@ -138,6 +145,9 @@ contextBridge.exposeInMainWorld('api', {
             'run-system-diagnostics',
             'speech-status-update',
             'user-chat-submit',
+            'submit-question',
+            'question-input-sync',
+            'transcribe-pcm-audio',
             'toggle-voice-recording',
             'clear-conversation-history'
         ];
@@ -174,8 +184,11 @@ contextBridge.exposeInMainWorld('api', {
             'trigger-mic-toggle',
             'conversation-history-cleared',
             'skill-mode-changed',
-            'discard-active-chat-card',
-            'screenshot-queue-updated'
+            'screenshot-queue-updated',
+            'question-input-sync',
+            'voice-transcription-result',
+            'voice-transcription-error',
+            'submit-question-trigger'
         ];
         if (validChannels.includes(channel)) {
             ipcRenderer.on(channel, (event, ...args) => func(...args));

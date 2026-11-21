@@ -517,7 +517,7 @@
               <span class="v-bar"></span>
               <span class="v-bar"></span>
             </div>
-            <span class="audio-status-badge" id="audioStatusBadge">Listening...</span>
+            <span class="audio-status-badge" id="audioStatusBadge">Recording...</span>
           </div>
         </div>
       </div>
@@ -531,9 +531,9 @@
           <div class="wave-bar"></div>
           <div class="wave-bar"></div>
         </div>
-        <span class="listening-text" id="listeningText">Mic active - speak now</span>
+        <span class="listening-text" id="listeningText">Recording... click mic to stop & transcribe</span>
         <span class="loopback-status-badge idle" id="loopbackBannerBadge" title="System audio loopback status">Loopback: Idle</span>
-        <span class="listening-duration" id="listeningDuration">0s</span>
+        <span class="listening-duration" id="listeningDuration"></span>
       </div>
 
       <!-- Interim Text Overlay -->
@@ -546,13 +546,13 @@
           <input
             type="text"
             class="input-field"
-            placeholder="Type a question or speak into microphone..."
+            placeholder="Recorded question appears here (editable). Type or use mic, then press Enter or Answer..."
             id="chat-input"
           />
-          <button class="mic-button mic-btn" id="mic-btn" title="Toggle Microphone (Alt+R)">
+          <button class="mic-button mic-btn" id="mic-btn" title="Start Recording (Alt+R)">
             <i class="fas fa-microphone"></i>
           </button>
-          <button class="send-button send-btn" id="send-btn" title="Send message (Enter)">
+          <button class="send-button send-btn" id="send-btn" title="Send / Answer (Enter)">
             <i class="fas fa-paper-plane"></i>
           </button>
         </div>

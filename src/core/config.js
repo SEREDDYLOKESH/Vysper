@@ -8,7 +8,7 @@ const GENERATION_CONFIG = {
   topP: 0.95
 };
 
-const MODEL_NAME = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const MODEL_NAME = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 class ConfigManager {
   constructor() {
@@ -54,7 +54,7 @@ class ConfigManager {
       llm: {
         gemini: {
           model: process.env.GEMINI_MODEL || MODEL_NAME,
-          fallbackModels: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'],
+          fallbackModels: ['gemini-3.5-flash', 'gemini-3.8-flash'],
           maxTokens: GENERATION_CONFIG.maxOutputTokens,
           maxOutputTokens: GENERATION_CONFIG.maxOutputTokens,
           temperature: GENERATION_CONFIG.temperature,

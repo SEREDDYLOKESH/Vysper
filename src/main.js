@@ -97,10 +97,13 @@ function createDispatcher({ appController, windowManager, ocrService } = {}) {
 function setupUnifiedIPC(ctx = {}) {
   if (!ipcMain || typeof ipcMain.on !== 'function') return null;
   const dispatcher = ctx.dispatcher || createDispatcher(ctx);
-  const { windowManager } = ctx;
+  const { windowManager, appController } = ctx;
 
   const channels = [
     'user-chat-submit',
+    'submit-question',
+    'question-input-sync',
+    'transcribe-pcm-audio',
     'toggle-voice-recording',
     'process-pcm-audio-submit',
     'speech-final-transcript',
@@ -109,17 +112,52 @@ function setupUnifiedIPC(ctx = {}) {
   ];
   channels.forEach((ch) => { try { ipcMain.removeAllListeners(ch); } catch (_) {} });
 
-  // Text input
-  ipcMain.on('user-chat-submit', (event, text) => {
-    return dispatcher.broadcastLLMStream(String(text || ''), dispatcher && null);
+  // Question input sync (manual voice-to-editable-text workflow)
+  ipcMain.on('question-input-sync', (event, payload) => {
+    const text = typeof payload === 'string' ? payload : (payload?.text || '');
+    const source = typeof payload === 'object' ? (payload?.source || 'unknown') : 'unknown';
+    if (appController?.broadcastQuestionInput) {
+      appController.broadcastQuestionInput(text, source);
+    } else {
+      if (windowManager?.broadcastToAllWindows) {
+        windowManager.broadcastToAllWindows('question-input-sync', { text, source });
+      } else {
+        [getWindow(windowManager, ['chat']), getWindow(windowManager, ['llmResponse', 'main'])].forEach((w) => send(w, 'question-input-sync', { text, source }));
+      }
+    }
   });
 
-  // Voice PCM buffer (single-pass multimodal)
-  ipcMain.on('process-pcm-audio-submit', (event, pcmBuffer, skill) => {
-    return dispatcher.broadcastLLMStream(pcmBuffer, skill);
+  const submitQuestion = async (event, text) => {
+    const q = String(text == null ? (appController?.currentQuestionText || '') : text || '');
+    if (appController?.submitQuestionFromOverlayOrChat) {
+      return appController.submitQuestionFromOverlayOrChat(q);
+    }
+    return dispatcher.broadcastLLMStream(q);
+  };
+
+  // Text/question submit
+  ipcMain.on('user-chat-submit', submitQuestion);
+  ipcMain.on('submit-question', submitQuestion);
+
+  // Voice PCM buffer -> transcribe to editable question input (no auto-answer)
+  ipcMain.on('process-pcm-audio-submit', async (event, pcmBuffer) => {
+    try {
+      const text = await llmService.transcribeAudioPCM(pcmBuffer);
+      event?.sender?.send?.('voice-transcription-result', { text });
+    } catch (err) {
+      event?.sender?.send?.('voice-transcription-error', { message: err?.message || String(err) });
+    }
+  });
+  ipcMain.on('transcribe-pcm-audio', async (event, pcmBuffer) => {
+    try {
+      const text = await llmService.transcribeAudioPCM(pcmBuffer);
+      event?.sender?.send?.('voice-transcription-result', { text });
+    } catch (err) {
+      event?.sender?.send?.('voice-transcription-error', { message: err?.message || String(err) });
+    }
   });
 
-  // Mic toggle (UI/hotkey -> chat renderer capture)
+  // Mic toggle (UI/hotkey -> chat renderer capture/transcribe)
   ipcMain.on('toggle-voice-recording', () => {
     const chatWindow = getWindow(windowManager, ['chat']);
     send(chatWindow, 'trigger-mic-toggle');
@@ -129,13 +167,14 @@ function setupUnifiedIPC(ctx = {}) {
   ipcMain.on('add-screenshot-buffer', (event, buffer) => dispatcher.appendScreenshot(buffer));
   ipcMain.on('process-screenshot-submit', (event, buffers) => dispatcher.triggerScreenshotAnalysis(buffers));
 
-  // Legacy transcript path: broadcast as text query
+  // Legacy transcript path: inject into editable question flow instead of auto-answering
   ipcMain.on('speech-final-transcript', async (event, transcriptText) => {
     const text = typeof transcriptText === 'string' ? transcriptText : transcriptText?.text;
     if (!text) return;
-    const chatWindow = getWindow(windowManager, ['chat']);
-    send(chatWindow, 'add-chat-message', { sender: 'Interviewer', text });
-    await dispatcher.broadcastLLMStream(text);
+    const payload = { text: String(text), source: 'legacy-transcript' };
+    if (appController?.broadcastQuestionInput) appController.broadcastQuestionInput(payload.text, payload.source);
+    else if (windowManager?.broadcastToAllWindows) windowManager.broadcastToAllWindows('question-input-sync', payload);
+    else send(getWindow(windowManager, ['chat']), 'question-input-sync', payload);
   });
 
   // Status forwarding
@@ -196,10 +235,17 @@ function registerGlobalHotkeys(ctx = {}) {
     },
     'CommandOrControl+Enter': async () => {
       try {
-        if (appController?.submitScreenshotBuffer) await appController.submitScreenshotBuffer();
-        else await dispatch.triggerScreenshotAnalysis();
+        const queued = (ctx?.ocrService && typeof ctx.ocrService.getBufferCount === 'function') ? ctx.ocrService.getBufferCount() : 0;
+        if (queued > 0) {
+          if (appController?.submitScreenshotBuffer) await appController.submitScreenshotBuffer();
+          else await dispatch.triggerScreenshotAnalysis();
+          return;
+        }
+        if (appController?.submitQuestionFromOverlayOrChat) {
+          await appController.submitQuestionFromOverlayOrChat(appController.currentQuestionText || '');
+        }
       } catch (e) {
-        console.error('[Hotkey Ctrl+Enter] screenshot submit failed:', e);
+        console.error('[Hotkey Ctrl+Enter] submit failed:', e);
       }
     },
     'CommandOrControl+Shift+Enter': async () => {

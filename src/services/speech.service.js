@@ -122,11 +122,10 @@ class SpeechService extends EventEmitter {
     this.isRecording = true;
     this.isListening = true;
     this.sessionStartTime = Date.now();
-    logger.info('Starting 16kHz PCM capture session');
+    logger.info('Starting 16kHz PCM capture session for manual transcription');
     this._broadcastToWindows('start-renderer-recognition', this.getCaptureConfig());
-    this._broadcastToWindows('speech-status-update', 'Listening...');
     this.emit('recording-started');
-    this.emit('status', 'Listening...');
+    this.emit('status', 'Recording for transcription...');
     return this.getStatus();
   }
 
@@ -137,7 +136,7 @@ class SpeechService extends EventEmitter {
     const duration = this.sessionStartTime ? Date.now() - this.sessionStartTime : 0;
     this.sessionStartTime = null;
     logger.info('Stopping PCM capture session', { durationMs: duration });
-    // Renderer must flush accumulated PCM on stop (manual mic stop flush).
+    // Manual stop => renderer should stop capture and transcribe to editable text (no auto-answer)
     this._broadcastToWindows('stop-renderer-recognition', { reason: 'manual-stop', flush: true });
     this.emit('recording-stopped');
     this.emit('status', 'Speech recognition stopped');

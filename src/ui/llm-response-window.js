@@ -7,6 +7,8 @@ class LLMResponseWindowUI {
     this.currentSkill = "dsa";
     this.isInteractive = false;
     this.scrollableElements = [];
+    this.isSubmittingQuestion = false;
+    this.submitQuestionLockUntil = 0;
 
     this.elements = {};
 
@@ -45,6 +47,8 @@ class LLMResponseWindowUI {
       fullMarkdown: document.getElementById("response-panel") || document.getElementById("full-markdown"),
       screenshotQueueBadge: document.getElementById("screenshotQueueBadge"),
       copyResponseBtn: document.getElementById("copy-response-btn"),
+      overlayQuestionInput: document.getElementById("overlay-question-input"),
+      overlayAnswerBtn: document.getElementById("overlay-answer-btn"),
     };
 
     // Validate required elements
@@ -122,6 +126,19 @@ class LLMResponseWindowUI {
       }
     });
 
+    ipcRenderer.on("question-input-sync", (event, payload) => {
+      const data = payload && typeof payload === "object" ? payload : { text: payload };
+      if (data?.source === "overlay") return;
+      const input = this.elements.overlayQuestionInput || document.getElementById("overlay-question-input");
+      if (!input) return;
+      const next = String(data?.text == null ? "" : data.text);
+      if (input.value !== next) input.value = next;
+    });
+
+    ipcRenderer.on("submit-question-trigger", () => {
+      this.submitOverlayQuestion();
+    });
+
     // Toggle full overlay DOM visibility (hides entire root, including header/toolbar)
     ipcRenderer.on("toggle-overlay-visibility", () => {
       const rootElement = document.getElementById("app-root") || document.body;
@@ -187,6 +204,61 @@ class LLMResponseWindowUI {
         e.preventDefault();
         this.copyResponsePanelText();
       });
+    }
+    this.setupQuestionInputControls();
+  }
+
+  setupQuestionInputControls() {
+    const input = this.elements.overlayQuestionInput || document.getElementById("overlay-question-input");
+    const btn = this.elements.overlayAnswerBtn || document.getElementById("overlay-answer-btn");
+    if (input && !input.__vysperBound) {
+      input.__vysperBound = true;
+      input.addEventListener("input", () => this.syncQuestionInput(input.value || ""));
+      input.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          e.preventDefault();
+          this.submitOverlayQuestion();
+        }
+      });
+    }
+    if (btn && !btn.__vysperBound) {
+      btn.__vysperBound = true;
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        this.submitOverlayQuestion();
+      });
+    }
+  }
+
+  syncQuestionInput(text) {
+    try {
+      const ipcRenderer = (typeof window !== "undefined" && window.ipcRenderer) || (typeof require === "function" ? require("electron").ipcRenderer : null);
+      ipcRenderer?.send?.("question-input-sync", { text: String(text == null ? "" : text), source: "overlay" });
+    } catch (e) {
+      logger.debug("Failed to sync question input", { error: e.message, component: "LLMResponseWindowUI" });
+    }
+  }
+
+  submitOverlayQuestion() {
+    try {
+      const input = this.elements.overlayQuestionInput || document.getElementById("overlay-question-input");
+      const text = String(input?.value || "").trim();
+      if (!text) return;
+      const now = Date.now();
+      if (this.isSubmittingQuestion || now < this.submitQuestionLockUntil) return;
+      this.isSubmittingQuestion = true;
+      this.submitQuestionLockUntil = now + 500;
+      this.syncQuestionInput(text);
+      const ipcRenderer = (typeof window !== "undefined" && window.ipcRenderer) || (typeof require === "function" ? require("electron").ipcRenderer : null);
+      if (ipcRenderer?.invoke) {
+        ipcRenderer.invoke("submit-question", text).catch(() => {});
+      } else {
+        ipcRenderer?.send?.("submit-question", text);
+      }
+      setTimeout(() => { this.isSubmittingQuestion = false; }, 500);
+    } catch (e) {
+      this.isSubmittingQuestion = false;
+      logger.debug("Failed to submit overlay question", { error: e.message, component: "LLMResponseWindowUI" });
     }
   }
 

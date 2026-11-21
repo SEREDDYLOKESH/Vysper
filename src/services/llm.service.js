@@ -40,10 +40,6 @@ function getPromptForSkill(skill, context = {}) {
   const lower = normalized.toLowerCase();
   const { hasAudio = false, hasImages = false } = context;
 
-  const audioNoQuestionGuard = hasAudio
-    ? 'If the audio only contains brief conversational acknowledgments, praise, or filler words (e.g., \'okay\', \'good\', \'thanks\', \'got it\') and NOT an actual question or technical prompt, respond ONLY with the exact token `[NO_QUESTION]`.'
-    : '';
-
   if (lower === 'dsa' || lower === 'programming') {
     return [
       'You are an expert interview coding assistant.',
@@ -54,40 +50,27 @@ function getPromptForSkill(skill, context = {}) {
       hasImages
         ? '- Read all provided screenshots sequentially as parts of the same problem and solve the complete problem.'
         : '- Solve the complete problem as stated.',
-      hasAudio ? '- The user provided spoken interview audio; infer the problem from the audio and answer directly.' : '',
-      audioNoQuestionGuard,
+      hasAudio ? '- The user provided spoken interview audio; infer the problem from the audio and answer directly. Do not ignore or discard any speech.' : '',
     ]
       .filter(Boolean)
       .join('\n');
   }
 
-  if (lower === 'behavioral') {
+  if (lower === 'behavioral' || lower === 'general' || lower === 'conversational') {
     return [
-      'You are a concise, articulate interview assistant helping in a live behavioral interview.',
-      'CRITICAL OUTPUT RULES:',
-      '- Output direct, concise, natural text suitable for spoken responses.',
-      '- Speak clearly and naturally in first person when appropriate.',
-      '- Do NOT output Python class templates, function boilerplates, or code unless explicitly asked.',
-      '- Keep the response structured, specific, and easy to say out loud.',
-      hasAudio ? '- The user provided spoken interview audio; answer the question you hear directly.' : '',
-      hasImages ? '- Use any provided screenshots as context if relevant.' : '',
-      audioNoQuestionGuard,
+      "You are the candidate speaking directly in a live job interview. Answer every question in the first person ('I', 'my') as a confident, natural, ready-to-speak response that the user can read aloud immediately. NEVER give meta-advice (e.g., 'When answering this, focus on...'), NEVER use bullet-point coaching tips, and NEVER ask follow-up questions like 'Would you like to practice?'. Keep answers concise (3–5 sentences) and impactful.",
+      hasAudio ? 'The user provided spoken interview audio; answer the question you hear directly. Do not ignore or discard any speech.' : '',
+      hasImages ? 'Use any provided screenshots as context if relevant.' : '',
     ]
       .filter(Boolean)
       .join('\n');
   }
 
-  // General / Conversational / fallback (natural spoken text)
+  // Fallback (direct spoken answer)
   return [
-    `You are a concise, articulate interview assistant for ${normalized} mode.`,
-    'CRITICAL OUTPUT RULES:',
-    '- Output direct, concise, natural text suitable for spoken responses.',
-    '- Answer clearly and conversationally, ready to be spoken out loud.',
-    '- Do NOT output Python class templates, function boilerplates, or code unless explicitly asked.',
-    '- Avoid unnecessary formatting, meta-commentary, or filler.',
-    hasAudio ? '- The user provided spoken interview audio; listen and answer the question directly.' : '',
-    hasImages ? '- Use any provided screenshots together with the query as multimodal context.' : '',
-    audioNoQuestionGuard,
+    "You are the candidate speaking directly in a live job interview. Answer every question in the first person ('I', 'my') as a confident, natural, ready-to-speak response that the user can read aloud immediately. NEVER give meta-advice (e.g., 'When answering this, focus on...'), NEVER use bullet-point coaching tips, and NEVER ask follow-up questions like 'Would you like to practice?'. Keep answers concise (3–5 sentences) and impactful.",
+    hasAudio ? 'The user provided spoken interview audio; answer the question you hear directly. Do not ignore or discard any speech.' : '',
+    hasImages ? 'Use any provided screenshots together with the query as context if relevant.' : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -110,6 +93,55 @@ function bufferToBase64(input) {
     return (match ? match[2] : input).trim();
   }
   return '';
+}
+
+function toPcmUint8Array(input) {
+  if (!input) return null;
+  if (Buffer.isBuffer(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  if (input instanceof Uint8Array) {
+    return input.byteOffset === 0 && input.byteLength === input.buffer.byteLength
+      ? input
+      : new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  }
+  if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  if (input instanceof ArrayBuffer) return new Uint8Array(input);
+  if (typeof input === 'object' && input.type === 'Buffer' && Array.isArray(input.data)) {
+    return Uint8Array.from(input.data);
+  }
+  return null;
+}
+
+function isRiffWavBuffer(buffer) {
+  const u8 = toPcmUint8Array(buffer);
+  return !!(u8 && u8.byteLength >= 12 && u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46);
+}
+
+function encodeWavPcm16Mono(pcmBuffer, sampleRate = 8000, numChannels = 1, bitsPerSample = 16) {
+  const pcmU8 = toPcmUint8Array(pcmBuffer) || new Uint8Array(0);
+  const pcmByteLength = pcmU8.byteLength;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const byteRate = sampleRate * blockAlign;
+  const header = Buffer.alloc(44);
+
+  header.write('RIFF', 0, 4, 'ascii');
+  header.writeUInt32LE(36 + pcmByteLength, 4);
+  header.write('WAVE', 8, 4, 'ascii');
+  header.write('fmt ', 12, 4, 'ascii');
+  header.writeUInt32LE(16, 16); // Subchunk1Size
+  header.writeUInt16LE(1, 20);  // AudioFormat PCM
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36, 4, 'ascii');
+  header.writeUInt32LE(pcmByteLength, 40);
+
+  return Buffer.concat([header, Buffer.from(pcmU8.buffer, pcmU8.byteOffset, pcmU8.byteLength)]);
+}
+
+function encodeWav8kMono(pcmInt16Buffer) {
+  return encodeWavPcm16Mono(pcmInt16Buffer, 8000, 1, 16);
 }
 
 function normalizeImagePart(image) {
@@ -147,19 +179,49 @@ function normalizeImagePart(image) {
 
 function normalizePcmPart(pcmInput, mimeType = 'audio/pcm;rate=16000') {
   let raw = pcmInput;
-  if (pcmInput && typeof pcmInput === 'object') {
+  let resolvedMime = mimeType;
+  let sampleRate = 8000;
+
+  if (pcmInput && typeof pcmInput === 'object' && !(Buffer.isBuffer(pcmInput) || pcmInput instanceof Uint8Array || ArrayBuffer.isView(pcmInput))) {
+    if (typeof pcmInput.mimeType === 'string' && pcmInput.mimeType.startsWith('audio/')) {
+      resolvedMime = pcmInput.mimeType;
+      const rateMatch = pcmInput.mimeType.match(/rate=(\d+)/i);
+      if (rateMatch) sampleRate = Math.max(1, parseInt(rateMatch[1], 10) || sampleRate);
+    }
+    if (Number.isFinite(pcmInput.sampleRate) && pcmInput.sampleRate > 0) {
+      sampleRate = Math.round(pcmInput.sampleRate);
+      if (typeof pcmInput.mimeType !== 'string' || !pcmInput.mimeType.startsWith('audio/')) {
+        resolvedMime = `audio/pcm;rate=${sampleRate}`;
+      }
+    }
+
     if (pcmInput.pcmBuffer) raw = pcmInput.pcmBuffer;
     else if (pcmInput.audioBuffer) raw = pcmInput.audioBuffer;
-    else if (pcmInput.buffer && !(pcmInput instanceof Uint8Array) && !Buffer.isBuffer(pcmInput) && !Array.isArray(pcmInput?.data)) {
-      // could be { buffer: ArrayBuffer } or an actual Buffer-like wrapper; handled below
+    else if (pcmInput.buffer && !Array.isArray(pcmInput?.data)) {
+      // could be { buffer: ArrayBuffer/Buffer/TypedArray } wrapper or raw buffer-like
       if (pcmInput.buffer instanceof ArrayBuffer || ArrayBuffer.isView(pcmInput.buffer) || Buffer.isBuffer(pcmInput.buffer)) {
         raw = pcmInput.buffer;
       }
+    } else if (pcmInput.data && (Buffer.isBuffer(pcmInput.data) || pcmInput.data instanceof Uint8Array || ArrayBuffer.isView(pcmInput.data) || Array.isArray(pcmInput.data))) {
+      raw = pcmInput.data;
     }
+  } else if (typeof mimeType === 'string') {
+    const rateMatch = mimeType.match(/rate=(\d+)/i);
+    if (rateMatch) sampleRate = Math.max(1, parseInt(rateMatch[1], 10) || sampleRate);
   }
-  const data = bufferToBase64(raw);
+
+  const rawU8 = toPcmUint8Array(raw);
+  if (!rawU8 || !rawU8.byteLength) return null;
+
+  // Gemini inlineData rejects raw PCM in this flow; ensure RIFF/WAV container and audio/wav mime
+  let finalBuffer = rawU8;
+  if (!isRiffWavBuffer(rawU8)) {
+    finalBuffer = encodeWavPcm16Mono(rawU8, sampleRate || 8000, 1, 16);
+  }
+
+  const data = bufferToBase64(finalBuffer);
   if (!data) return null;
-  return { inlineData: { data, mimeType } };
+  return { inlineData: { data, mimeType: 'audio/wav' } };
 }
 
 function collectImages(payload) {
@@ -203,6 +265,21 @@ function detectAudio(payload) {
     return normalizePcmPart(payload.data || payload.buffer, payload.mimeType);
   }
   return null;
+}
+
+function withAttemptTimeout(promise, ms = 8000, label = 'Gemini request') {
+  let timer;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`${label} timed out after ${ms}ms`);
+      err.code = 'ETIMEDOUT';
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([
+    Promise.resolve(promise).finally(() => clearTimeout(timer)),
+    timeoutPromise,
+  ]);
 }
 
 class LLMService {
@@ -309,7 +386,7 @@ class LLMService {
     const parts = [];
 
     if (audioPart) {
-      parts.push({ text: `Listen to the provided 16kHz PCM interview audio and respond for ${normalizeSkill(skill)} mode.` });
+      parts.push({ text: `Listen to the provided interview audio and respond for ${normalizeSkill(skill)} mode.` });
       parts.push(audioPart);
       if (text) parts.push({ text });
       return parts;
@@ -373,7 +450,11 @@ class LLMService {
           });
 
           console.log(`[LLM Request] Attempting ${modelName} (attempt ${attempts + 1}/2)...`);
-          streamResult = await model.generateContentStream({ contents });
+          streamResult = await withAttemptTimeout(
+            model.generateContentStream({ contents }),
+            15000,
+            `[${modelName}] generateContentStream`
+          );
           selectedModel = modelName;
           this.modelName = modelName;
           break;
@@ -384,15 +465,37 @@ class LLMService {
           errorLogs.push(errMsg);
           this.errorCount++;
 
-          // Catch 429 / quota / resource exhausted => rotate key and retry same model (up to 2 attempts)
-          const msg = `${error?.message || ''}`.toLowerCase();
-          if (msg.includes('429') || msg.includes('resource_exhausted') || msg.includes('quota') || msg.includes('too many requests') || msg.includes('rate limit')) {
+          const msg = `${error?.message || ''} ${error?.status || ''} ${error?.code || ''}`.toLowerCase();
+          const isTimeout = msg.includes('timed out') || msg.includes('etimedout') || msg.includes('timeout') || error?.code === 'ETIMEDOUT';
+          const isQuota429 = msg.includes('429') || msg.includes('resource_exhausted') || msg.includes('quota') || msg.includes('too many requests') || msg.includes('rate limit');
+
+          // Timeout or 429/quota/rate-limit => rotate key before trying next model/attempt
+          if (isTimeout || isQuota429) {
             rotateApiKey();
+            logger.warn('generateStream timeout/quota error, rotated API key before next model/attempt', {
+              modelName,
+              attempt: attempts + 1,
+              isTimeout,
+              isQuota429,
+            });
             attempts++;
-            continue;
+            if (attempts < 2) continue;
+            break;
           }
 
-          // Non-quota errors (404, not found, not supported, auth failure, etc.) => move to next fallback model
+          // 503 / Service Unavailable / high demand / overloaded => single 250ms retry, then fast failover
+          if (msg.includes('503') || msg.includes('service unavailable') || msg.includes('high demand') || msg.includes('overloaded')) {
+            if (attempts === 0) {
+              logger.warn('generateStream transient 503/high-demand error, retrying once before fallback', { modelName, attempt: attempts + 1, delayMs: 250 });
+              await new Promise((resolve) => setTimeout(resolve, 250));
+              attempts++;
+              continue;
+            }
+            logger.warn('generateStream transient 503/high-demand error after retry, switching to fallback model', { modelName, attempt: attempts + 1 });
+            break;
+          }
+
+          // Non-retryable errors => move to next fallback model
           break;
         }
       }
@@ -429,14 +532,7 @@ class LLMService {
     } finally {
       if (completed) {
         const finalAssistant = String(fullAssistantResponse || '').trim();
-        if (finalAssistant.startsWith('[NO_QUESTION]')) {
-          // Non-question acknowledgment: do not pollute multi-turn context
-          if (this.conversationHistory.length && this.conversationHistory[this.conversationHistory.length - 1]?.role === 'user') {
-            this.conversationHistory.pop();
-          }
-        } else {
-          this._appendConversationTurn('model', finalAssistant);
-        }
+        this._appendConversationTurn('model', finalAssistant);
       } else {
         // Keep history consistent on interrupted/failed streams by removing dangling user turn
         if (this.conversationHistory.length && this.conversationHistory[this.conversationHistory.length - 1]?.role === 'user') {
@@ -570,6 +666,113 @@ class LLMService {
     return this.generateFromScreenshots(imageBuffers, skillMode);
   }
 
+  async transcribeAudioPCM(pcmBuffer, options = {}) {
+    if (!this.ensureInitialized() && !getApiKey()) {
+      throw new Error('LLM service not initialized. Check Gemini API key configuration.');
+    }
+    const payload = (pcmBuffer && typeof pcmBuffer === 'object' && !(Buffer.isBuffer(pcmBuffer) || pcmBuffer instanceof Uint8Array || ArrayBuffer.isView(pcmBuffer)))
+      ? pcmBuffer
+      : { buffer: pcmBuffer };
+    const rawBuffer = payload.buffer || payload.pcmBuffer || payload.audioBuffer || payload.data || pcmBuffer;
+    const hasAudio = rawBuffer && (rawBuffer.byteLength || rawBuffer.length);
+    if (!hasAudio) {
+      return '';
+    }
+
+    const sampleRate = Number.isFinite(payload.sampleRate) && payload.sampleRate > 0 ? Math.round(payload.sampleRate) : 16000;
+    const audioMimeType = typeof payload.mimeType === 'string' && payload.mimeType.startsWith('audio/')
+      ? payload.mimeType
+      : `audio/pcm;rate=${sampleRate}`;
+    const audioPart = normalizePcmPart({ buffer: rawBuffer, mimeType: audioMimeType });
+    if (!audioPart) return '';
+
+    const systemInstruction = [
+      'You are a fast, accurate transcription engine for interview audio.',
+      'CRITICAL RULES:',
+      '- Transcribe the provided PCM audio verbatim as plain text.',
+      '- Do NOT answer, explain, summarize, or add commentary.',
+      '- Do NOT ignore or discard any speech, including short utterances.',
+      '- Preserve the spoken question/content as accurately as possible.',
+      '- Output only the transcript text.',
+    ].join('\n');
+
+    const parts = [
+      { text: 'Transcribe this interview audio verbatim. Return only the transcript text.' },
+      audioPart,
+    ].filter(Boolean);
+
+    const generationConfig = {
+      temperature: 0,
+      maxOutputTokens: 256,
+      topP: 1,
+    };
+
+    // Prefer fast transcription models in explicit order, then remaining configured candidates
+    const candidates = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.8-flash', ...this.getModelCandidates()]
+      .filter((m, i, arr) => this.isValidModelName(m) && arr.indexOf(m) === i);
+    const errorLogs = [];
+
+    for (const modelName of candidates) {
+      if (!this.isValidModelName(modelName)) continue;
+      let attempts = 0;
+      while (attempts < 2) {
+        try {
+          const apiKey = getApiKey();
+          if (!apiKey) throw new Error('Missing Gemini API key');
+          this.initializeClient(apiKey);
+          const model = this.client.getGenerativeModel({
+            model: modelName,
+            systemInstruction,
+            generationConfig,
+          });
+
+          // Non-streaming transcription for lower SSE/init overhead on short audio
+          const result = await withAttemptTimeout(
+            model.generateContent({ contents: [{ role: 'user', parts }] }),
+            15000,
+            `[${modelName}] transcribeAudioPCM`
+          );
+          const response = result?.response || result;
+          let transcript = '';
+          if (response && typeof response.text === 'function') {
+            transcript = response.text();
+          } else if (typeof response?.text === 'string') {
+            transcript = response.text;
+          } else if (Array.isArray(response?.candidates)) {
+            transcript = response.candidates
+              .flatMap((c) => c?.content?.parts || [])
+              .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+              .join('');
+          }
+          return String(transcript || '').trim();
+        } catch (error) {
+          const errMsg = `[${modelName}]: ${error?.message || String(error)}`;
+          logger.warn('transcribeAudioPCM attempt failed', { modelName, attempt: attempts + 1, error: error?.message });
+          errorLogs.push(errMsg);
+          const msg = `${error?.message || ''} ${error?.status || ''} ${error?.code || ''}`.toLowerCase();
+          const isTimeout = msg.includes('timed out') || msg.includes('etimedout') || msg.includes('timeout');
+          const is503 = msg.includes('503') || msg.includes('service unavailable') || msg.includes('high demand') || msg.includes('overloaded');
+          if (msg.includes('429') || msg.includes('resource_exhausted') || msg.includes('quota') || msg.includes('too many requests') || msg.includes('rate limit')) {
+            rotateApiKey();
+            attempts++;
+            continue;
+          }
+          if (isTimeout || is503) {
+            // Rotate key and try next model for peak-traffic resilience
+            rotateApiKey();
+            logger.warn('transcribeAudioPCM timeout/503, rotating key and switching to next model', { modelName, attempt: attempts + 1, isTimeout, is503 });
+            break;
+          }
+          // Non-retryable errors => move to next fallback model
+          break;
+        }
+      }
+    }
+
+    const diagnostics = errorLogs.length ? errorLogs.join('\n') : 'No model attempts were made (check API key/model config).';
+    throw new Error(`Audio transcription failed. Diagnostics:\n${diagnostics}`);
+  }
+
   // Backward-compatible helper used by speech.service/root flows in some versions
   async transcribeAudioWithGemini() {
     throw new Error('Two-step transcription is disabled. Use single-pass multimodal PCM audio via generateStream().');
@@ -620,6 +823,7 @@ module.exports.PRIMARY_MODEL = PRIMARY_MODEL;
 module.exports.FALLBACK_MODELS = FALLBACK_MODELS;
 module.exports.clearConversationHistory = () => llmServiceInstance.clearConversationHistory();
 module.exports.getConversationHistory = () => llmServiceInstance.getConversationHistory();
+module.exports.transcribeAudioPCM = (buffer, options) => LLMService.prototype.transcribeAudioPCM.call(llmServiceInstance, buffer, options);
 module.exports.streamFromScreenshots = (buffers, skill) => LLMService.prototype.streamFromScreenshots.call(llmServiceInstance, buffers, skill);
 module.exports.generateFromScreenshots = (buffers, skill) => LLMService.prototype.generateFromScreenshots.call(llmServiceInstance, buffers, skill);
 module.exports.generateResponseFromScreenshots = (buffers, skill) => LLMService.prototype.generateResponseFromScreenshots.call(llmServiceInstance, buffers, skill);

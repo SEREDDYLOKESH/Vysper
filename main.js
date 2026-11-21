@@ -26,6 +26,10 @@ class ApplicationController {
     this.isReady = false;
     this.activeSkill = config.get("activeSkill") || "dsa";
     this.codingLanguage = config.get("codingLanguage") || "javascript";
+    this.currentQuestionText = "";
+    this._isSubmittingQuestion = false;
+    this._submitQuestionLockUntil = 0;
+    this._activeGenerationId = 0;
 
     // Window configurations for reference
     this.windowConfigs = {
@@ -105,19 +109,8 @@ class ApplicationController {
 
       sessionManager.addEvent("Application started");
 
-      // Automated Startup Self-Check: Run diagnostics once windows are ready
-      setTimeout(() => {
-        this.runSystemDiagnostics();
-      }, 1500);
-
-      const chatWin = windowManager.getWindow('chat');
-      if (chatWin && !chatWin.isDestroyed() && chatWin.webContents) {
-        chatWin.webContents.once('did-finish-load', () => {
-          setTimeout(() => {
-            this.runSystemDiagnostics();
-          }, 300);
-        });
-      }
+      // Automatic startup diagnostics disabled to conserve free-tier API quota.
+      // Run diagnostics explicitly via Ctrl+Shift+D or a diagnostics/test action.
     } catch (error) {
       logger.error("Application initialization failed", {
         error: error.message,
@@ -195,8 +188,8 @@ class ApplicationController {
       "Alt+R": () => this.toggleSpeechRecognition(),                       // Toggle live voice recording state
       "CommandOrControl+Shift+X": () => this.clearConversationHistory('shortcut'), // Clear follow-up context / new topic
 
-      // Screenshot queue submit/clear
-      "CommandOrControl+Enter": () => this.submitScreenshotBuffer(),       // Submit all queued screenshots
+      // Screenshot queue submit/clear + question submit
+      "CommandOrControl+Enter": () => this.handleCtrlEnterShortcut(),      // Submit screenshots if queued, else submit current question
       "CommandOrControl+Shift+Enter": () => this.submitScreenshotBuffer(),
       "CommandOrControl+Shift+Return": () => this.submitScreenshotBuffer(),
       "CommandOrControl+Shift+Backspace": () => this.clearScreenshotQueue('shortcut'), // Discard queued screenshots only
@@ -427,44 +420,27 @@ class ApplicationController {
     ipcMain.removeAllListeners('toggle-voice-recording');
     ipcMain.removeAllListeners('process-pcm-audio-submit');
 
-    // Handler for Text Chat Queries
-    ipcMain.on('user-chat-submit', async (event, userText) => {
-      console.log('[Main IPC] User chat submitted:', userText);
-
-      const mainWindow = windowManager.getWindow('llmResponse') || windowManager.getWindow('main');
-      const chatWindow = windowManager.getWindow('chat');
-      const currentSkill = this.activeSkill || 'General';
-
-      // Clear main overlay prior to new response
-      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-        mainWindow.webContents.send('clear-response-panel');
-      }
-
-      try {
-        const stream = await llmService.streamAnswerFromText(userText, currentSkill);
-
-        for await (const chunk of stream) {
-          const token = typeof chunk.text === 'function' ? chunk.text() : (chunk.text || chunk);
-          
-          // Broadcast token to both Main Overlay and Chat Panel
-          if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-            mainWindow.webContents.send('stream-llm-token', token);
-          }
-          if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-            chatWindow.webContents.send('stream-chat-token', token);
-          }
-        }
-
-        if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-          chatWindow.webContents.send('stream-chat-end');
-        }
-      } catch (err) {
-        console.error('[Main IPC Error]:', err);
-        if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-          chatWindow.webContents.send('speech-status-update', `Error: ${err.message}`);
-        }
-      }
+    // Question input sync between chat and main overlay editable question box
+    ipcMain.removeAllListeners('question-input-sync');
+    ipcMain.on('question-input-sync', (event, payload) => {
+      const text = typeof payload === 'string' ? payload : (payload?.text || '');
+      const source = typeof payload === 'object' ? (payload?.source || 'unknown') : 'unknown';
+      this.currentQuestionText = String(text == null ? '' : text);
+      // Broadcast to all windows (renderers should ignore self-originated echoes as needed)
+      windowManager.broadcastToAllWindows('question-input-sync', { text: this.currentQuestionText, source });
     });
+
+    // Submit current question text (from chat or main overlay) and stream answer to both windows
+    ipcMain.removeAllListeners('user-chat-submit');
+    ipcMain.on('user-chat-submit', async (event, userText) => {
+      await this.submitQuestionFromOverlayOrChat(userText);
+    });
+
+    ipcMain.removeAllListeners('submit-question');
+    ipcMain.on('submit-question', async (event, userText) => {
+      await this.submitQuestionFromOverlayOrChat(userText);
+    });
+    safeHandle('submit-question', async (event, userText) => this.submitQuestionFromOverlayOrChat(userText));
 
     // Handle Voice Recording Toggle (single stateful path)
     ipcMain.on('toggle-voice-recording', () => {
@@ -475,201 +451,40 @@ class ApplicationController {
       speechService.emit('audio-pcm-chunk', chunkBuffer);
     });
 
-    // Serialize PCM answer generation to avoid colliding streams (continuous listening may queue utterances)
-    this._pcmGenerationQueue = Promise.resolve();
-    this._isGeneratingPcmAnswer = false;
-    const enqueuePcmGeneration = (fullPCMBuffer, skill) => {
-      this._pcmGenerationQueue = this._pcmGenerationQueue.then(async () => {
-        this._isGeneratingPcmAnswer = true;
-        const chatWindow = windowManager.getWindow('chat');
-        const llmWindow = windowManager.getWindow('llmResponse');
-        const mainWindow = llmWindow || windowManager.getWindow('main');
-        const effectiveSkill = skill || this.activeSkill || 'dsa';
+    // Manual voice -> editable text transcription (no auto-answer)
+    ipcMain.removeAllListeners('transcribe-pcm-audio');
+    ipcMain.on('transcribe-pcm-audio', async (event, fullPCMBuffer) => {
+      try {
+        const text = await llmService.transcribeAudioPCM(fullPCMBuffer);
+        event.sender?.send?.('voice-transcription-result', { text });
+      } catch (err) {
+        logger.error('PCM transcription failed', { error: err.message });
+        event.sender?.send?.('voice-transcription-error', { message: err.message });
+      }
+    });
+    safeHandle('transcribe-pcm-audio', async (event, fullPCMBuffer) => {
+      try {
+        const text = await llmService.transcribeAudioPCM(fullPCMBuffer);
+        // Do not also emit voice-transcription-result here; invoke caller receives the return value.
+        return { text };
+      } catch (err) {
+        logger.error('PCM transcription failed', { error: err.message });
+        throw err;
+      }
+    });
 
-        logger.info('Processing 16kHz PCM audio stream directly with Gemini', {
-          skill: effectiveSkill,
-          byteLength: fullPCMBuffer ? (fullPCMBuffer.length || fullPCMBuffer.byteLength || 0) : 0
-        });
-
-        let ignoredAsNonQuestion = false;
-        try {
-          // Prepare for possible new question, but defer clearing/updating the MAIN overlay until
-          // we confirm the audio is not a brief acknowledgment/non-question ([NO_QUESTION]).
-          if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-            chatWindow.webContents.send('speech-status-update', 'Transcribing & Generating Answer...');
-          }
-          windowManager.broadcastToAllWindows('speech-status', { status: 'Generating streaming AI answer...' });
-
-          let accumulatedResponse = '';
-          let prefixBuffer = '';
-          let isFirst = true;
-          let committedVisibleAnswer = false;
-          const NO_QUESTION_TOKEN = '[NO_QUESTION]';
-
-          const commitVisibleAnswerStart = () => {
-            if (committedVisibleAnswer) return;
-            committedVisibleAnswer = true;
-
-            // New valid question: clear main overlay (latest answer only) and prepare chat stream state.
-            // Chat window keeps permanent append-only history; clear-response-panel only resets active card.
-            if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-              chatWindow.webContents.send('clear-response-panel');
-            }
-            if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-              mainWindow.webContents.send('clear-response-panel');
-            }
-            if (llmWindow && !llmWindow.isDestroyed() && llmWindow !== mainWindow && llmWindow.webContents) {
-              llmWindow.webContents.send('clear-response-panel');
-            }
-
-            windowManager.showLLMLoading();
-
-            if (!prefixBuffer) return;
-            accumulatedResponse += prefixBuffer;
-
-            if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-              mainWindow.webContents.send('stream-llm-token', prefixBuffer);
-            }
-            if (llmWindow && !llmWindow.isDestroyed() && llmWindow !== mainWindow && llmWindow.webContents) {
-              llmWindow.webContents.send('stream-llm-token', prefixBuffer);
-            }
-            if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-              chatWindow.webContents.send('stream-chat-token', prefixBuffer);
-            }
-
-            windowManager.streamLLMChunk(prefixBuffer, isFirst, accumulatedResponse, { skill: effectiveSkill });
-            if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-              chatWindow.webContents.send('llm-stream-chunk', {
-                chunk: prefixBuffer,
-                isFirst,
-                fullText: accumulatedResponse,
-                metadata: { skill: effectiveSkill }
-              });
-            }
-            isFirst = false;
-            prefixBuffer = '';
-          };
-
-          const responseText = await llmService.streamAnswerFromAudioPCM(
-            fullPCMBuffer,
-            effectiveSkill,
-            (token) => {
-              if (!token || ignoredAsNonQuestion) return;
-
-              if (!committedVisibleAnswer) {
-                prefixBuffer += token;
-                const trimmedPrefix = prefixBuffer.replace(/^\s+/, '');
-                if (trimmedPrefix.startsWith(NO_QUESTION_TOKEN)) {
-                  ignoredAsNonQuestion = true;
-                  logger.info('Ignored non-question audio response ([NO_QUESTION]); preserving current main overlay answer');
-                  // Abort clearing/updating the main overlay; discard pending chat answer card
-                  if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-                    chatWindow.webContents.send('discard-active-chat-card', { reason: 'no-question' });
-                    chatWindow.webContents.send('speech-status-update', 'Ignored non-question audio. Listening for next question...');
-                  }
-                  windowManager.broadcastToAllWindows('speech-status', { status: 'Listening for next question...' });
-                  return;
-                }
-                // Wait for enough chars to confidently distinguish, or commit once clearly not a match
-                if (trimmedPrefix.length >= NO_QUESTION_TOKEN.length || !NO_QUESTION_TOKEN.startsWith(trimmedPrefix)) {
-                  commitVisibleAnswerStart();
-                }
-                return;
-              }
-
-              accumulatedResponse += token;
-
-              if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-                mainWindow.webContents.send('stream-llm-token', token);
-              }
-              if (llmWindow && !llmWindow.isDestroyed() && llmWindow !== mainWindow && llmWindow.webContents) {
-                llmWindow.webContents.send('stream-llm-token', token);
-              }
-              if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-                chatWindow.webContents.send('stream-chat-token', token);
-              }
-
-              windowManager.streamLLMChunk(token, isFirst, accumulatedResponse, { skill: effectiveSkill });
-              if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-                chatWindow.webContents.send('llm-stream-chunk', {
-                  chunk: token,
-                  isFirst,
-                  fullText: accumulatedResponse,
-                  metadata: { skill: effectiveSkill }
-                });
-              }
-              isFirst = false;
-            }
-          );
-
-          const finalResponse = responseText || accumulatedResponse;
-
-          if (ignoredAsNonQuestion || finalResponse.trim().startsWith(NO_QUESTION_TOKEN)) {
-            if (!ignoredAsNonQuestion && chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-              chatWindow.webContents.send('discard-active-chat-card', { reason: 'no-question' });
-            }
-            windowManager.broadcastToAllWindows('speech-status', { status: 'Listening for next question...' });
-            if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-              chatWindow.webContents.send('speech-status-update', 'Ignored non-question audio. Listening for next question...');
-            }
-            return;
-          }
-
-          // If stream ended before prefix threshold but it's a valid short answer, commit buffered content now
-          if (!committedVisibleAnswer && prefixBuffer) {
-            commitVisibleAnswerStart();
-          }
-
-          const finalVisibleResponse = finalResponse || accumulatedResponse;
-
-          if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-            mainWindow.webContents.send('display-llm-response', finalVisibleResponse);
-          }
-          if (llmWindow && !llmWindow.isDestroyed() && llmWindow !== mainWindow && llmWindow.webContents) {
-            llmWindow.webContents.send('display-llm-response', finalVisibleResponse);
-          }
-
-          windowManager.showLLMResponse(finalVisibleResponse, { skill: effectiveSkill });
-          sessionManager.addModelResponse(finalVisibleResponse, { skill: effectiveSkill, isAudioResponse: true });
-          this.broadcastTranscriptionLLMResponse({
-            response: finalVisibleResponse,
-            metadata: { skill: effectiveSkill, isAudioResponse: true }
-          });
-
-          windowManager.broadcastToAllWindows('speech-status', { status: 'Listening for next question...' });
-          if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-            chatWindow.webContents.send('speech-status-update', 'Answer generated. Listening for next question...');
-          }
-        } catch (err) {
-          console.error('Gemini PCM Processing Error:', err);
-          logger.error('Gemini PCM Processing Error:', { error: err.message });
-          if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-            mainWindow.webContents.send('display-llm-response', `⚠️ Response Error: ${err.message}`);
-          }
-          if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-            chatWindow.webContents.send('speech-status-update', `Error: ${err.message}`);
-            chatWindow.webContents.send('add-chat-message', {
-              sender: 'System',
-              text: `⚠️ Response Error: ${err.message}`
-            });
-          }
-          windowManager.broadcastToAllWindows('speech-status', { status: 'Error: ' + err.message });
-        } finally {
-          // Always signal end-of-generation so renderer can release guard and flush any queued follow-up
-          if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-            chatWindow.webContents.send('stream-chat-end');
-          }
-          this._isGeneratingPcmAnswer = false;
-        }
-      }).catch((e) => {
-        console.error('[PCM Queue] Unexpected queue error:', e);
-        this._isGeneratingPcmAnswer = false;
-      });
-      return this._pcmGenerationQueue;
-    };
-
-    ipcMain.on('process-pcm-audio-submit', (event, fullPCMBuffer, skill) => {
-      enqueuePcmGeneration(fullPCMBuffer, skill);
+    // Legacy/compat: if PCM is submitted, treat as transcription into editable question input
+    ipcMain.removeAllListeners('process-pcm-audio-submit');
+    ipcMain.on('process-pcm-audio-submit', async (event, fullPCMBuffer) => {
+      try {
+        const text = await llmService.transcribeAudioPCM(fullPCMBuffer);
+        event.sender?.send?.('voice-transcription-result', { text });
+        windowManager.broadcastToAllWindows('speech-status', { status: 'Transcript ready (editable)' });
+      } catch (err) {
+        logger.error('Legacy PCM submit transcription failed', { error: err.message });
+        event.sender?.send?.('voice-transcription-error', { message: err.message });
+        windowManager.broadcastToAllWindows('speech-status', { status: `Error: ${err.message}` });
+      }
     });
 
     ipcMain.on('speech-status-update', (event, status) => {
@@ -1035,23 +850,125 @@ class ApplicationController {
   }
 
   toggleSpeechRecognition() {
-    const currentStatus = speechService.getStatus();
-    if (currentStatus.isRecording) {
-      try {
-        speechService.stopRecording();
-        windowManager.hideChatWindow();
-        logger.info("Speech recognition stopped via global shortcut");
-      } catch (error) {
-        logger.error("Error stopping speech recognition:", error);
+    // Manual voice-to-editable-text: toggle mic capture/transcription in chat renderer
+    try {
+      windowManager.showChatWindow();
+      const chatWindow = windowManager.getWindow('chat');
+      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
+        chatWindow.webContents.send('trigger-mic-toggle');
       }
-    } else {
-      try {
-        speechService.startRecording();
-        windowManager.showChatWindow();
-        logger.info("Speech recognition started via global shortcut");
-      } catch (error) {
-        logger.error("Error starting speech recognition:", error);
+      logger.info("Voice transcription toggle triggered (manual start/stop)", { hasChatWindow: !!chatWindow });
+    } catch (error) {
+      logger.error("Error toggling voice transcription:", error);
+    }
+  }
+
+  broadcastQuestionInput(text, source = 'main') {
+    this.currentQuestionText = String(text == null ? '' : text);
+    windowManager.broadcastToAllWindows('question-input-sync', { text: this.currentQuestionText, source });
+  }
+
+  async submitQuestionFromOverlayOrChat(text) {
+    const question = String(text == null ? this.currentQuestionText : text || '').trim();
+    if (!question) return { success: false, error: 'Empty question' };
+
+    const now = Date.now();
+    if (this._isSubmittingQuestion && now < (this._submitQuestionLockUntil || 0)) {
+      return { success: false, error: 'Submission in progress' };
+    }
+    this._isSubmittingQuestion = true;
+    this._submitQuestionLockUntil = now + 500;
+
+    const requestId = (this._activeGenerationId = (this._activeGenerationId || 0) + 1);
+    const isActive = () => requestId === this._activeGenerationId;
+
+    const mainWindow = windowManager.getWindow('llmResponse') || windowManager.getWindow('main');
+    const chatWindow = windowManager.getWindow('chat');
+    const currentSkill = this.activeSkill || 'General';
+
+    // Clear queued question inputs immediately
+    this.currentQuestionText = '';
+    windowManager.broadcastToAllWindows('question-input-sync', { text: '', source: 'submitted' });
+
+    if (!isActive()) return { success: false, error: 'Superseded' };
+
+    // Ensure chat shows user question and fresh assistant answer card (append-only history)
+    if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
+      chatWindow.webContents.send('add-chat-message', { sender: 'You', text: question });
+      chatWindow.webContents.send('clear-response-panel');
+    }
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+      mainWindow.webContents.send('clear-response-panel');
+    }
+
+    let accumulatedResponse = '';
+    try {
+      const stream = await llmService.streamAnswerFromText(question, currentSkill);
+      for await (const chunk of stream) {
+        if (!isActive()) {
+          return { success: false, error: 'Superseded', stale: true, requestId };
+        }
+        const token = typeof chunk?.text === 'function' ? chunk.text() : (chunk?.text || chunk || '');
+        if (!token) continue;
+        accumulatedResponse += token;
+
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+          mainWindow.webContents.send('stream-llm-token', token);
+        }
+        if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
+          chatWindow.webContents.send('stream-chat-token', token);
+        }
       }
+
+      if (!isActive()) {
+        return { success: false, error: 'Superseded', stale: true, requestId };
+      }
+
+      const finalResponse = accumulatedResponse.trim();
+      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
+        chatWindow.webContents.send('stream-chat-end');
+      }
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+        mainWindow.webContents.send('stream-chat-end');
+      }
+      if (finalResponse) {
+        sessionManager.addUserInput(question, 'chat');
+        sessionManager.addModelResponse(finalResponse, { skill: currentSkill });
+      }
+      return { success: true, response: finalResponse, requestId };
+    } catch (err) {
+      if (!isActive()) {
+        return { success: false, error: 'Superseded', stale: true, requestId };
+      }
+      logger.error('Question submit failed', { error: err.message });
+      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
+        chatWindow.webContents.send('speech-status-update', `Error: ${err.message}`);
+        chatWindow.webContents.send('stream-chat-end');
+      }
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+        mainWindow.webContents.send('speech-status-update', `Error: ${err.message}`);
+        mainWindow.webContents.send('stream-chat-end');
+      }
+      return { success: false, error: err.message, requestId };
+    } finally {
+      setTimeout(() => { this._isSubmittingQuestion = false; }, 500);
+    }
+  }
+
+  async handleCtrlEnterShortcut() {
+    try {
+      const queued = typeof ocrService.getBufferCount === 'function' ? ocrService.getBufferCount() : 0;
+      if (queued > 0) {
+        return await this.submitScreenshotBuffer();
+      }
+      const text = String(this.currentQuestionText || '').trim();
+      if (text) {
+        return await this.submitQuestionFromOverlayOrChat(text);
+      }
+      return { success: false, error: 'No queued screenshots or question text' };
+    } catch (error) {
+      logger.error('Ctrl+Enter shortcut handling failed', { error: error.message });
+      return { success: false, error: error.message };
     }
   }
 

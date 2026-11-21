@@ -64,10 +64,10 @@ async function withApiKeyRotation(taskFn, { maxKeyAttempts } = {}) {
   throw lastError || new Error('All API keys exhausted due to quota/rate limits.');
 }
 
-// Active Gemini models (updated to versions currently available for this API/key; override with GEMINI_MODEL if needed)
-const PRIMARY_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+// Active Gemini models for low-latency live answers (override with GEMINI_MODEL if needed)
+const PRIMARY_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const MODEL_NAME = PRIMARY_MODEL;
-const FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+const FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-3.8-flash'];
 
 const GENERATION_CONFIG = {
   temperature: 0.1,

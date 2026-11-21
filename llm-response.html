@@ -178,6 +178,63 @@
         .copy-btn:hover { background: rgba(255,255,255,0.12); }
         .copy-btn.copied { border-color: rgba(34,197,94,0.5); color: #86efac; }
 
+        .overlay-question-bar {
+            display: flex;
+            align-items: stretch;
+            gap: 8px;
+            padding: 8px 10px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            background: rgba(0, 0, 0, 0.18);
+            -webkit-app-region: no-drag;
+            flex-shrink: 0;
+        }
+        #overlay-question-input {
+            flex: 1 1 auto;
+            min-width: 0;
+            min-height: 34px;
+            max-height: 72px;
+            resize: vertical;
+            border-radius: 6px;
+            border: 1px solid rgba(255,255,255,0.14);
+            background: rgba(255,255,255,0.06);
+            color: rgba(255,255,255,0.95);
+            padding: 7px 10px;
+            font-size: 12px;
+            line-height: 1.35;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            outline: none;
+            box-sizing: border-box;
+        }
+        #overlay-question-input:focus {
+            border-color: rgba(96, 165, 250, 0.55);
+            background: rgba(255,255,255,0.09);
+        }
+        #overlay-question-input::placeholder {
+            color: rgba(255,255,255,0.45);
+        }
+        #overlay-answer-btn {
+            flex: 0 0 auto;
+            align-self: stretch;
+            min-width: 72px;
+            border-radius: 6px;
+            border: 1px solid rgba(59,130,246,0.45);
+            background: rgba(59,130,246,0.22);
+            color: #dbeafe;
+            font-size: 12px;
+            font-weight: 600;
+            padding: 0 12px;
+            cursor: pointer;
+            -webkit-app-region: no-drag;
+        }
+        #overlay-answer-btn:hover {
+            background: rgba(59,130,246,0.34);
+            border-color: rgba(96,165,250,0.65);
+        }
+        #overlay-answer-btn:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+
         .full-content {
             flex: 1 1 auto;
             min-height: 0;
@@ -470,6 +527,10 @@
                     <span id="screenshotQueueBadge" class="queue-badge">📸 Screenshots Queued: 0 (Press Ctrl+Enter to Solve)</span>
                     <button id="copy-response-btn" class="copy-btn" type="button" title="Copy code (Ctrl+Shift+Y)">Copy</button>
                 </div>
+                <div class="overlay-question-bar">
+                    <textarea id="overlay-question-input" placeholder="Recorded question appears here (editable)..."></textarea>
+                    <button id="overlay-answer-btn" type="button" title="Submit question (Ctrl+Enter)">Answer</button>
+                </div>
                 <div class="full-content-inner" tabindex="0">
                     <pre id="response-panel" class="code-output" spellcheck="false"></pre>
                 </div>
@@ -496,6 +557,113 @@
             gfm: true
         });
 
+        function ipcPayload(eventOrPayload, maybePayload) {
+            // Handle both raw ipcRenderer.on(event, payload) and stripped callback(payload)
+            if (maybePayload !== undefined) return maybePayload;
+            if (eventOrPayload && typeof eventOrPayload === 'object' && ('sender' in eventOrPayload || 'preventDefault' in eventOrPayload)) {
+                return undefined;
+            }
+            return eventOrPayload;
+        }
+
+        function getOverlayQuestionInput() {
+            return document.getElementById('overlay-question-input');
+        }
+
+        function syncOverlayQuestionToOthers(text) {
+            const payload = { text: String(text == null ? '' : text), source: 'overlay' };
+            try {
+                if (window.ipcRenderer && typeof window.ipcRenderer.send === 'function') {
+                    window.ipcRenderer.send('question-input-sync', payload);
+                } else if (window.electronAPI && typeof window.electronAPI.send === 'function') {
+                    window.electronAPI.send('question-input-sync', payload);
+                }
+            } catch (e) {
+                console.warn('Failed to sync overlay question:', e);
+            }
+        }
+
+        let __overlaySubmitting = false;
+        let __overlaySubmitLockUntil = 0;
+        let __overlayAnswering = false;
+
+        function setOverlayAnswerButtonState(answering) {
+            const btn = document.getElementById('overlay-answer-btn');
+            if (!btn) return;
+            __overlayAnswering = !!answering;
+            btn.disabled = !!answering;
+            btn.textContent = answering ? 'Answering...' : 'Answer';
+            btn.setAttribute('aria-busy', answering ? 'true' : 'false');
+        }
+
+        function showOverlayGeneratingState() {
+            try {
+                const panel = getResponsePanel();
+                if (panel) panel.textContent = 'Generating answer...';
+                const responseElement = document.getElementById('response-content');
+                const loadingElement = document.getElementById('loading');
+                if (responseElement) responseElement.classList.remove('hidden');
+                if (loadingElement) {
+                    loadingElement.classList.add('hidden');
+                    loadingElement.style.display = 'none';
+                }
+                document.getElementById('split-layout')?.classList.add('hidden');
+                document.getElementById('full-content')?.classList.remove('hidden');
+            } catch (_) {}
+        }
+
+        function submitOverlayQuestion() {
+            const input = getOverlayQuestionInput();
+            const text = String(input?.value || '').trim();
+            if (!text) return;
+            const now = Date.now();
+            if (__overlaySubmitting || now < __overlaySubmitLockUntil) return;
+            __overlaySubmitting = true;
+            __overlaySubmitLockUntil = now + 500;
+            setOverlayAnswerButtonState(true);
+            showOverlayGeneratingState();
+            try {
+                // Keep main state in sync before submit
+                syncOverlayQuestionToOthers(text);
+                if (window.ipcRenderer && typeof window.ipcRenderer.invoke === 'function') {
+                    window.ipcRenderer.invoke('submit-question', text).catch(() => {
+                        setOverlayAnswerButtonState(false);
+                    });
+                } else if (window.ipcRenderer && typeof window.ipcRenderer.send === 'function') {
+                    window.ipcRenderer.send('submit-question', text);
+                } else if (window.electronAPI && typeof window.electronAPI.send === 'function') {
+                    window.electronAPI.send('submit-question', text);
+                }
+            } catch (e) {
+                console.error('Failed to submit overlay question:', e);
+                setOverlayAnswerButtonState(false);
+            } finally {
+                setTimeout(() => { __overlaySubmitting = false; }, 500);
+            }
+        }
+
+        function wireOverlayQuestionControls() {
+            const input = getOverlayQuestionInput();
+            const btn = document.getElementById('overlay-answer-btn');
+            if (input && !input.__vysperBound) {
+                input.__vysperBound = true;
+                input.addEventListener('input', () => syncOverlayQuestionToOthers(input.value || ''));
+                input.addEventListener('keydown', (e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        submitOverlayQuestion();
+                    }
+                });
+            }
+            if (btn && !btn.__vysperBound) {
+                btn.__vysperBound = true;
+                btn.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    submitOverlayQuestion();
+                });
+            }
+        }
+
         // Set up event listeners using electronAPI from preload script
         if (window.electronAPI) {
             window.electronAPI.onShowLoading(() => {
@@ -505,10 +673,15 @@
             // Unified single-panel streaming (preserves indentation, strips fences)
             window.electronAPI.receive && window.electronAPI.receive('clear-response-panel', () => {
                 const panel = getResponsePanel();
-                if (panel) panel.textContent = '';
-                showLoadingState();
+                if (panel) panel.textContent = __overlayAnswering ? 'Generating answer...' : '';
+                if (__overlayAnswering) {
+                    showOverlayGeneratingState();
+                } else {
+                    showLoadingState();
+                }
             });
-            window.electronAPI.receive && window.electronAPI.receive('stream-llm-token', (token) => {
+            window.electronAPI.receive && window.electronAPI.receive('stream-llm-token', (eventOrToken, maybeToken) => {
+                const token = ipcPayload(eventOrToken, maybeToken);
                 const panel = getResponsePanel();
                 if (!panel) return;
                 if (document.getElementById('loading') && !document.getElementById('loading').classList.contains('hidden')) {
@@ -519,15 +692,40 @@
                 }
                 document.getElementById('split-layout')?.classList.add('hidden');
                 document.getElementById('full-content')?.classList.remove('hidden');
+                if (panel.textContent === 'Generating answer...') panel.textContent = '';
+                if (__overlayAnswering) setOverlayAnswerButtonState(false);
                 panel.textContent += stripFenceMarkers(String(token || ''));
                 const container = document.querySelector('.full-content-inner');
                 if (container) container.scrollTop = container.scrollHeight;
             });
-            window.electronAPI.receive && window.electronAPI.receive('screenshot-queue-updated', (payload) => {
+            window.electronAPI.receive && window.electronAPI.receive('stream-chat-end', () => {
+                setOverlayAnswerButtonState(false);
+            });
+            window.electronAPI.receive && window.electronAPI.receive('speech-status-update', (eventOrPayload, maybePayload) => {
+                const payload = ipcPayload(eventOrPayload, maybePayload);
+                const text = typeof payload === 'string' ? payload : (payload?.status || payload?.message || '');
+                if (text && /^error\b|response error|failed|quota|exhausted|transcription failed/i.test(String(text))) {
+                    setOverlayAnswerButtonState(false);
+                }
+            });
+            window.electronAPI.receive && window.electronAPI.receive('screenshot-queue-updated', (eventOrPayload, maybePayload) => {
+                const payload = ipcPayload(eventOrPayload, maybePayload) || {};
                 const badge = document.getElementById('screenshotQueueBadge');
                 if (!badge) return;
                 const count = payload?.count || 0;
                 badge.textContent = payload?.message || `📸 Screenshots Queued: ${count} (Press Ctrl+Enter to Solve)`;
+            });
+            window.electronAPI.receive && window.electronAPI.receive('question-input-sync', (eventOrPayload, maybePayload) => {
+                const payload = ipcPayload(eventOrPayload, maybePayload);
+                const data = payload && typeof payload === 'object' ? payload : { text: payload };
+                if (data?.source === 'overlay') return;
+                const input = getOverlayQuestionInput();
+                if (!input) return;
+                const next = String(data?.text == null ? '' : data.text);
+                if (input.value !== next) input.value = next;
+            });
+            window.electronAPI.receive && window.electronAPI.receive('submit-question-trigger', () => {
+                submitOverlayQuestion();
             });
 
             window.electronAPI.onDisplayLlmResponse((event, data) => {
@@ -571,6 +769,7 @@
 
             const copyBtn = document.getElementById('copy-response-btn');
             if (copyBtn) copyBtn.addEventListener('click', (e) => { e.preventDefault(); copyResponsePanelText(); });
+            wireOverlayQuestionControls();
         } else {
             console.error('electronAPI not available! Cannot set up event listeners.');
         }

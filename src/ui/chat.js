@@ -1,10 +1,13 @@
-// Vysper Chat UI - IIFE (IPC, text/mic bindings, dual PCM capture + VAD, streaming)
+// Vysper Chat UI - IIFE (manual voice-to-editable-text, synced question inputs, streaming answers)
 (function () {
   'use strict';
 
+  if (typeof window !== 'undefined') {
+    if (window.__VYSPER_CHAT_INITIALIZED__) return;
+    window.__VYSPER_CHAT_INITIALIZED__ = true;
+  }
+
   const SAMPLE_RATE = 16000;
-  const VAD_RMS_THRESHOLD = 0.015;
-  const VAD_SILENCE_MS = 1500;
 
   function $(id) {
     return typeof document !== 'undefined' ? document.getElementById(id) : null;
@@ -46,11 +49,10 @@
 
   const state = {
     isRecording: false,
-    hasSpokenInCurrentTurn: false,
+    isTranscribing: false,
     isGeneratingAnswer: false,
-    pendingUtteranceBuffer: null,
-    lastVoiceAt: 0,
-    speechStartTime: 0,
+    isSubmitting: false,
+    submitLockUntil: 0,
     audioContext: null,
     processor: null,
     analyser: null,
@@ -161,8 +163,11 @@
   function setRecordingUI(on) {
     const { recordingIndicator, micBtn, listeningIndicator, audioVisualizer } = getEls();
     if (recordingIndicator) recordingIndicator.style.display = on ? 'block' : 'none';
-    if (micBtn) micBtn.classList.toggle('recording', !!on);
-    if (micBtn) micBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (micBtn) {
+      micBtn.classList.toggle('recording', !!on);
+      micBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      micBtn.title = on ? 'Stop & Transcribe (Alt+R)' : 'Start Recording (Alt+R)';
+    }
     if (listeningIndicator) listeningIndicator.classList.toggle('active', !!on);
     if (audioVisualizer) audioVisualizer.style.display = on ? 'flex' : 'none';
     if (!on) setLoopbackStatus('idle');
@@ -219,14 +224,35 @@
     }
   }
 
+  function syncQuestionInput(text, source = 'chat') {
+    const value = String(text == null ? '' : text);
+    const ipc = getIpc();
+    if (ipc && ipc.send) {
+      ipc.send('question-input-sync', { text: value, source });
+    }
+  }
+
+  function setQuestionInputText(text, { append = false, focus = false } = {}) {
+    const { input } = getEls();
+    if (!input) return;
+    const incoming = String(text == null ? '' : text).trim();
+    if (!incoming) return;
+    if (append && input.value && input.value.trim()) {
+      const sep = /\s$/.test(input.value) ? '' : ' ';
+      input.value = `${input.value}${sep}${incoming}`;
+    } else {
+      input.value = incoming;
+    }
+    syncQuestionInput(input.value, 'chat');
+    if (focus) {
+      try { input.focus(); input.setSelectionRange(input.value.length, input.value.length); } catch (_) {}
+    }
+  }
+
   async function startCapture() {
-    if (state.isRecording) return;
+    if (state.isRecording || state.isTranscribing) return;
     const ipc = getIpc();
     state.pcmChunks = [];
-    state.hasSpokenInCurrentTurn = false;
-    state.pendingUtteranceBuffer = null;
-    state.lastVoiceAt = Date.now();
-    state.speechStartTime = 0;
 
     try {
       const micStream = await navigator.mediaDevices.getUserMedia({
@@ -276,7 +302,7 @@
         setLoopbackStatus('detached', 'System audio loopback not available; using microphone only.');
       }
 
-      // VAD/visualizer tap
+      // Visualizer tap (no silence auto-submit)
       state.analyser = state.audioContext.createAnalyser();
       state.analyser.fftSize = 256;
       state.mixedGain.connect(state.analyser);
@@ -286,53 +312,29 @@
       state.processor.onaudioprocess = (e) => {
         if (!state.isRecording) return;
         const input = e.inputBuffer.getChannelData(0);
-        let sum = 0;
         const pcm = new Int16Array(input.length);
         for (let i = 0; i < input.length; i++) {
           const s = Math.max(-1, Math.min(1, input[i]));
-          sum += s * s;
           pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
         }
-        // Always capture while listening (continuous session)
         state.pcmChunks.push(toIpcBuffer(pcm));
-
-        const rms = Math.sqrt(sum / input.length);
-        if (rms >= VAD_RMS_THRESHOLD) {
-          // Active speech in current turn: mark spoken (prevents empty flushes during background silence)
-          if (!state.hasSpokenInCurrentTurn) {
-            state.speechStartTime = Date.now();
-            appendMessage('System', 'Voice detected. Listening...', { type: 'system' });
-          }
-          state.hasSpokenInCurrentTurn = true;
-          state.lastVoiceAt = Date.now();
-          setStatus(`Voice detected (${Math.min(100, Math.round(rms * 400))}%)`);
-        } else if (state.hasSpokenInCurrentTurn && (Date.now() - state.lastVoiceAt >= VAD_SILENCE_MS) && state.pcmChunks.length > 0) {
-          // Utterance boundary: flush current question, reset turn, keep stream alive for next question
-          const flushed = flushCurrentUtterance('silence-vad', { keepListening: true });
-          if (flushed) {
-            setStatus('Silence detected. Generating answer...');
-            appendMessage('System', `Silence detected (${(VAD_SILENCE_MS / 1000).toFixed(1)}s). Submitting audio...`, { type: 'system' });
-          }
-          if (state.isRecording) setStatus('Listening for next question...');
-        }
       };
       state.mixedGain.connect(state.processor);
       state.processor.connect(state.audioContext.destination);
 
       state.isRecording = true;
       state.loopbackAttached = loopbackAttached;
-      state.isGeneratingAnswer = false;
-      state.pendingUtteranceBuffer = null;
       setRecordingUI(true);
-      setStatus(loopbackAttached ? 'Listening for next question (mic + system audio)...' : 'Listening for next question (microphone)...');
-      appendMessage('System', `Continuous listening started at ${SAMPLE_RATE / 1000}kHz PCM${loopbackAttached ? ' (mic + system loopback attached)' : ' (microphone only; loopback not attached)'}. I will auto-answer each question after a pause.`, { type: 'system' });
-      if (ipc && ipc.send) ipc.send('speech-status-update', 'Continuous listening active...');
+      setStatus(loopbackAttached ? 'Recording... Click mic to stop & transcribe (mic + system audio)' : 'Recording... Click mic to stop & transcribe (microphone)');
+      appendMessage('System', `Recording started at ${SAMPLE_RATE / 1000}kHz PCM${loopbackAttached ? ' (mic + system loopback attached)' : ' (microphone only; loopback not attached)'}. Click mic again to stop and transcribe into the editable question box.`, { type: 'system' });
       startVisualizer();
     } catch (err) {
       console.error('[Audio] Capture start failed:', err);
       appendMessage('System', `Microphone/capture error: ${err?.message || err}`, { type: 'error' });
       setStatus('Capture error');
       cleanupCapture();
+      setRecordingUI(false);
+      state.isRecording = false;
     }
   }
 
@@ -356,83 +358,200 @@
     return out;
   }
 
-  function flushCurrentUtterance(reason = 'silence-vad', { keepListening = true, fromManualStop = false } = {}) {
-    if (!state.pcmChunks.length) {
-      state.hasSpokenInCurrentTurn = false;
-      state.speechStartTime = 0;
-      if (!keepListening) setStatus('Ready');
-      return false;
+  function downsampleInt16PcmBuffer(buffer, fromRate = 16000, toRate = 8000) {
+    if (!buffer) return buffer;
+    if (!fromRate || !toRate || toRate >= fromRate) return buffer;
+    const ratio = fromRate / toRate;
+    if (!Number.isFinite(ratio) || ratio <= 1) return buffer;
+
+    const byteOffset = buffer.byteOffset || 0;
+    const byteLength = buffer.byteLength || buffer.length || 0;
+    const sampleCount = Math.floor(byteLength / 2);
+    if (sampleCount <= 1) return buffer;
+
+    let input;
+    try {
+      const ab = buffer.buffer ? buffer.buffer : (buffer instanceof ArrayBuffer ? buffer : null);
+      if (ab) input = new Int16Array(ab, byteOffset, sampleCount);
+    } catch (_) {}
+    if (!input) {
+      // Fallback: copy bytes into a new Int16Array
+      const u8 = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+      input = new Int16Array(u8.buffer, u8.byteOffset, Math.floor((u8.byteLength || u8.length) / 2));
     }
 
-    const full = concatChunks(state.pcmChunks);
-    const speechDurationMs = state.speechStartTime ? Math.max(0, Date.now() - state.speechStartTime) : 0;
-    const pcmBytes = full ? (full.byteLength || full.length || 0) : 0;
-
-    // Reset turn buffer/state immediately so next question is captured cleanly
-    state.pcmChunks = [];
-    state.hasSpokenInCurrentTurn = false;
-    state.speechStartTime = 0;
-    state.lastVoiceAt = Date.now();
-
-    if (!full || !pcmBytes) {
-      if (keepListening && state.isRecording) setStatus('Listening for next question...');
-      return false;
+    const outLength = Math.max(1, Math.floor(input.length / ratio));
+    const output = new Int16Array(outLength);
+    for (let i = 0; i < outLength; i++) {
+      const start = Math.floor(i * ratio);
+      const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+      let sum = 0;
+      let count = 0;
+      for (let j = start; j < end; j++) {
+        sum += input[j];
+        count++;
+      }
+      if (count === 0) {
+        output[i] = input[Math.min(start, input.length - 1)] || 0;
+      } else {
+        const avg = sum / count;
+        output[i] = Math.max(-32768, Math.min(32767, Math.round(avg)));
+      }
     }
 
-    // Discard brief interviewer acknowledgments/fillers: do NOT clear panels or call Gemini
-    // 16kHz 16-bit mono ~= 32000 bytes/sec, so ~1.2s ~= 38400 bytes (use < 38000 threshold)
-    if (speechDurationMs < 1200 || pcmBytes < 38000) {
-      console.log('[VAD] Ignored brief acknowledgment (<1.2s)', { speechDurationMs, pcmBytes, reason });
-      if (keepListening && state.isRecording) setStatus('Listening for next question...');
-      return false;
-    }
-
-    if (keepListening && state.isRecording && !fromManualStop) {
-      appendMessage('System', `Utterance captured (${reason}, ${(speechDurationMs / 1000).toFixed(1)}s). Answering while still listening for next question...`, { type: 'system' });
-      setStatus('Generating answer (still listening)...');
-    }
-
-    submitUtteranceBuffer(full, reason);
-
-    if (keepListening && state.isRecording) {
-      // Keep AudioContext/ScriptProcessor/MediaStream alive for continuous listening
-      setStatus(state.isGeneratingAnswer ? 'Generating answer... (listening continues)' : 'Listening for next question...');
-    }
-    return true;
+    const outU8 = new Uint8Array(output.buffer, output.byteOffset, output.byteLength);
+    try {
+      if (typeof Buffer !== 'undefined' && Buffer.from) return Buffer.from(outU8);
+    } catch (_) {}
+    return outU8;
   }
 
-  function stopCapture(flush = true, reason = 'manual-stop') {
-    if (!state.isRecording && !state.audioContext) {
-      setRecordingUI(false);
-      setStatus('Ready');
+  function toUint8ArrayBytes(buffer) {
+    if (!buffer) return null;
+    if (buffer instanceof Uint8Array && !(typeof Buffer !== 'undefined' && Buffer.isBuffer(buffer))) {
+      return buffer.byteOffset === 0 && buffer.byteLength === buffer.buffer.byteLength
+        ? buffer
+        : new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    }
+    if (typeof Buffer !== 'undefined' && Buffer.isBuffer(buffer)) {
+      return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    }
+    if (ArrayBuffer.isView(buffer)) {
+      return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    }
+    if (buffer instanceof ArrayBuffer) return new Uint8Array(buffer);
+    if (Array.isArray(buffer)) return Uint8Array.from(buffer);
+    return null;
+  }
+
+  function encodeWavPcm16Mono(pcmInt16Buffer, sampleRate = 8000, numChannels = 1, bitsPerSample = 16) {
+    const pcmU8 = toUint8ArrayBytes(pcmInt16Buffer);
+    const pcmByteLength = pcmU8 ? pcmU8.byteLength : 0;
+    const blockAlign = (numChannels * bitsPerSample) / 8;
+    const byteRate = sampleRate * blockAlign;
+    const header = new ArrayBuffer(44);
+    const view = new DataView(header);
+    let offset = 0;
+    const writeString = (s) => { for (let i = 0; i < s.length; i++) view.setUint8(offset++, s.charCodeAt(i)); };
+
+    writeString('RIFF');
+    view.setUint32(offset, 36 + pcmByteLength, true); offset += 4;
+    writeString('WAVE');
+    writeString('fmt ');
+    view.setUint32(offset, 16, true); offset += 4;      // Subchunk1Size
+    view.setUint16(offset, 1, true); offset += 2;       // AudioFormat PCM
+    view.setUint16(offset, numChannels, true); offset += 2;
+    view.setUint32(offset, sampleRate, true); offset += 4;
+    view.setUint32(offset, byteRate, true); offset += 4;
+    view.setUint16(offset, blockAlign, true); offset += 2;
+    view.setUint16(offset, bitsPerSample, true); offset += 2;
+    writeString('data');
+    view.setUint32(offset, pcmByteLength, true); offset += 4;
+
+    const wavU8 = new Uint8Array(44 + pcmByteLength);
+    wavU8.set(new Uint8Array(header), 0);
+    if (pcmU8 && pcmByteLength) wavU8.set(pcmU8, 44);
+    try {
+      if (typeof Buffer !== 'undefined' && Buffer.from) return Buffer.from(wavU8.buffer, wavU8.byteOffset, wavU8.byteLength);
+    } catch (_) {}
+    return wavU8;
+  }
+
+  function encodeWav8kMono(pcmInt16Buffer) {
+    return encodeWavPcm16Mono(pcmInt16Buffer, 8000, 1, 16);
+  }
+
+  async function stopAndTranscribe(reason = 'manual-stop') {
+    if (!state.isRecording) return;
+    const ipc = getIpc();
+
+    const full = concatChunks(state.pcmChunks);
+    state.pcmChunks = [];
+    state.isRecording = false;
+    setRecordingUI(false);
+    cleanupCapture();
+
+    const capturedBytes = full ? (full.byteLength || full.length || 0) : 0;
+    if (!full || !capturedBytes) {
+      setStatus('No audio captured');
+      appendMessage('System', 'Recording stopped. No audio captured to transcribe.', { type: 'system' });
       return;
     }
 
-    // Manual/explicit stop only: flush any unsent speech in current turn before teardown
-    if (flush && state.hasSpokenInCurrentTurn && state.pcmChunks.length) {
-      flushCurrentUtterance(reason, { keepListening: false, fromManualStop: true });
-    } else if (flush && state.pcmChunks.length && reason === 'remote-stop') {
-      // Best-effort flush for remote stop if data exists
-      flushCurrentUtterance(reason, { keepListening: false, fromManualStop: true });
-    } else {
-      state.pcmChunks = [];
-      state.hasSpokenInCurrentTurn = false;
-      state.speechStartTime = 0;
+    // Downsample 16kHz mono PCM -> 8kHz mono PCM to cut upload/tokenization time (~50% smaller)
+    let pcm8kBuffer = full;
+    try {
+      if (SAMPLE_RATE > 8000) {
+        pcm8kBuffer = downsampleInt16PcmBuffer(full, SAMPLE_RATE, 8000) || full;
+      }
+    } catch (e) {
+      console.warn('[Audio] 8kHz downsample failed, using original PCM:', e);
+      pcm8kBuffer = full;
     }
 
-    state.isRecording = false;
-    setRecordingUI(false);
-    setStatus('Microphone stopped');
-    cleanupCapture();
-    if (state.pendingUtteranceBuffer) {
-      // If we stopped during generation, pending will be handled when generation ends; clear if no generation
-      if (!state.isGeneratingAnswer) state.pendingUtteranceBuffer = null;
+    // Wrap raw 8kHz 16-bit mono PCM in a valid RIFF/WAV header for Gemini inlineData
+    let uploadBuffer;
+    try {
+      uploadBuffer = encodeWav8kMono(pcm8kBuffer);
+    } catch (e) {
+      console.warn('[Audio] WAV encoding failed, sending downsampled PCM buffer:', e);
+      uploadBuffer = pcm8kBuffer;
+    }
+
+    const pcmBytes = uploadBuffer ? (uploadBuffer.byteLength || uploadBuffer.length || 0) : 0;
+    if (!uploadBuffer || !pcmBytes) {
+      setStatus('No audio captured');
+      appendMessage('System', 'Recording stopped. No audio captured to transcribe.', { type: 'system' });
+      return;
+    }
+
+    const audioPayload = {
+      buffer: uploadBuffer,
+      pcmBuffer: uploadBuffer,
+      sampleRate: 8000,
+      mimeType: 'audio/wav',
+    };
+
+    state.isTranscribing = true;
+    setStatus('Transcribing audio...');
+    appendMessage('System', `Transcribing ${(pcmBytes / 1024).toFixed(1)} KB WAV audio (8kHz mono) into editable text...`, { type: 'system' });
+
+    try {
+      if (ipc && typeof ipc.invoke === 'function') {
+        const result = await ipc.invoke('transcribe-pcm-audio', audioPayload);
+        const transcript = typeof result === 'string' ? result : (result?.text || result?.transcript || '');
+        if (transcript && transcript.trim()) {
+          // Append so user can record multiple parts into the same question
+          setQuestionInputText(transcript, { append: true, focus: true });
+          setStatus('Transcript ready (editable)');
+          appendMessage('System', 'Transcript added to editable question input. Review/edit, then press Enter or click Answer.', { type: 'system' });
+        } else {
+          setStatus('No speech transcribed');
+          appendMessage('System', 'Transcription completed but no text was returned. You can record again or type manually.', { type: 'system' });
+        }
+      } else if (ipc && ipc.send) {
+        // Fallback fire-and-forget channel; main should reply via voice-transcription-result
+        ipc.send('transcribe-pcm-audio', audioPayload);
+      } else {
+        throw new Error('IPC bridge unavailable for transcription');
+      }
+    } catch (err) {
+      console.error('[Audio] Transcription failed:', err);
+      setStatus('Transcription failed');
+      appendMessage('System', `Transcription failed: ${err?.message || err}`, { type: 'error' });
+    } finally {
+      state.isTranscribing = false;
+      if (!state.isRecording) setStatus(state.isGeneratingAnswer ? 'Generating answer...' : 'Ready');
     }
   }
 
   function toggleCapture() {
-    if (state.isRecording) stopCapture(true, 'manual-stop'); // Manual mic stop flush (teardown only on explicit stop)
-    else startCapture();
+    if (state.isRecording) {
+      // Manual stop => transcribe to editable text (no auto-answer)
+      stopAndTranscribe('manual-stop');
+    } else {
+      startCapture();
+    }
   }
 
   function cleanupCapture() {
@@ -466,17 +585,59 @@
     render();
   }
 
+  function setAnswerButtonState(answering) {
+    const { sendBtn } = getEls();
+    if (!sendBtn) return;
+    if (answering) {
+      if (!sendBtn.dataset.originalText) sendBtn.dataset.originalText = sendBtn.textContent || 'Answer';
+      sendBtn.disabled = true;
+      sendBtn.textContent = 'Answering...';
+      sendBtn.setAttribute('aria-busy', 'true');
+    } else {
+      sendBtn.disabled = false;
+      sendBtn.textContent = sendBtn.dataset.originalText || sendBtn.textContent || 'Send';
+      sendBtn.removeAttribute('aria-busy');
+    }
+  }
+
   function submitText() {
     const { input } = getEls();
     const ipc = getIpc();
     if (!input) return;
+
+    const now = Date.now();
+    if (state.isSubmitting || now < state.submitLockUntil) return;
+    if (state.isTranscribing) return;
+
     const query = String(input.value || '').trim();
     if (!query) return;
-    appendMessage('You', query, { type: 'user', raw: true });
-    input.value = '';
-    beginNewAssistantAnswerCard('Thinking...', true);
+
+    // 500ms debounce/in-flight lock and single unified submit channel
+    state.isSubmitting = true;
+    state.submitLockUntil = now + 500;
     state.isGeneratingAnswer = true;
-    if (ipc && ipc.send) ipc.send('user-chat-submit', query);
+    setStatus('Generating answer...');
+    setAnswerButtonState(true);
+
+    // Clear local input immediately; main process orchestrates chat/overlay streaming and history
+    input.value = '';
+    syncQuestionInput('', 'chat-submit');
+
+    try {
+      if (ipc && typeof ipc.invoke === 'function') {
+        ipc.invoke('submit-question', query).catch((err) => {
+          console.error('[Chat] submit-question invoke failed:', err);
+          setStatus('Submit failed');
+          appendMessage('System', `Submit failed: ${err?.message || err}`, { type: 'error' });
+          state.isGeneratingAnswer = false;
+          setAnswerButtonState(false);
+        });
+      } else if (ipc && ipc.send) {
+        ipc.send('submit-question', query);
+      }
+    } finally {
+      setTimeout(() => { state.isSubmitting = false; }, 500);
+    }
   }
 
   function onToken(token) {
@@ -484,6 +645,7 @@
     if (!t) return;
     // Receiving tokens means generation is in progress
     state.isGeneratingAnswer = true;
+    setAnswerButtonState(false);
     if (!state.activeAssistantEl) beginNewAssistantAnswerCard('', true);
     const el = state.activeAssistantEl.querySelector('.message-text') || state.activeAssistantEl;
     if (el.textContent === '...' || el.textContent === 'Thinking...') el.textContent = '';
@@ -496,45 +658,12 @@
     state.activeAssistantEl = null;
   }
 
-  function submitUtteranceBuffer(buffer, reason) {
-    if (!buffer || !(buffer.byteLength || buffer.length)) return false;
-    const ipc = getIpc();
-    // Guard: if generating, queue cleanly and resume listening for next question
-    if (state.isGeneratingAnswer) {
-      state.pendingUtteranceBuffer = buffer;
-      appendMessage('System', `Queued follow-up utterance while generating (${reason || 'auto'}). It will be answered next.`, { type: 'system' });
-      setStatus('Listening for next question...');
-      return false;
-    }
-    state.isGeneratingAnswer = true;
-    beginNewAssistantAnswerCard('Thinking...', true);
-    appendMessage('System', `Submitting ${((buffer.byteLength || buffer.length) / 1024) | 0} KB PCM audio for analysis...`, { type: 'system' });
-    if (ipc && ipc.send) {
-      ipc.send('process-pcm-audio-submit', buffer);
-      ipc.send('speech-status-update', 'Transcribing & generating answer...');
-    }
-    return true;
-  }
-
-  function flushPendingUtteranceIfAny() {
-    if (!state.pendingUtteranceBuffer) return;
-    const buf = state.pendingUtteranceBuffer;
-    state.pendingUtteranceBuffer = null;
-    if (state.isRecording) {
-      // Start processing queued utterance for a fresh answer
-      submitUtteranceBuffer(buf, 'queued-follow-up');
-    }
-  }
-
   function finalizeGenerationCycle(errorText) {
     state.isGeneratingAnswer = false;
+    setAnswerButtonState(false);
     clearResponse();
     if (errorText) appendMessage('System', String(errorText), { type: 'error' });
-    if (state.isRecording) {
-      setStatus('Listening for next question...');
-    }
-    // If a follow-up was queued while generating, submit it now (clean, serialized)
-    flushPendingUtteranceIfAny();
+    if (!state.isRecording && !state.isTranscribing) setStatus('Ready');
   }
 
   function clearConversationContextUI(reason) {
@@ -561,11 +690,14 @@
       'diagnostics-report',
       'conversation-history-cleared',
       'skill-mode-changed',
-      'discard-active-chat-card',
       'screenshot-queue-updated',
       'screenshot-buffered',
       'screenshot-buffer-cleared',
       'screenshot-submitting',
+      'question-input-sync',
+      'voice-transcription-result',
+      'voice-transcription-error',
+      'submit-question-trigger',
     ];
     if (typeof ipc.removeAllListeners === 'function') {
       channels.forEach((ch) => { try { ipc.removeAllListeners(ch); } catch (_) {} });
@@ -587,25 +719,35 @@
       if (text) {
         setStatus(text);
         appendMessage('System', text, { type: 'system' });
-        // Release generation guard on terminal error statuses so continuous listening can proceed
-        if (state.isGeneratingAnswer && /^error\b|response error|failed|quota|exhausted/i.test(text)) {
+        // Release generation guard on terminal error statuses
+        if (state.isGeneratingAnswer && /^error\b|response error|failed|quota|exhausted|transcription failed/i.test(text)) {
           finalizeGenerationCycle();
         }
       }
     });
-    on('discard-active-chat-card', (event, payload) => {
-      // Remove pending assistant answer card for non-questions/aborted streams without wiping history
-      const reason = (payload && payload.reason) || (event && event.reason) || '';
-      if (state.activeAssistantEl && state.activeAssistantEl.parentNode) {
-        try { state.activeAssistantEl.parentNode.removeChild(state.activeAssistantEl); } catch (_) {}
-      }
-      state.activeAssistantEl = null;
-      // If we pre-created an answer card count for this pending attempt, roll it back
-      if (reason === 'no-question' && state.answerCount > 0) {
-        // best-effort rollback; safe since card removed before any permanent answer text streamed
-        state.answerCount = Math.max(0, state.answerCount - 1);
-      }
+    on('voice-transcription-result', (event, payload) => {
+      const data = payload && typeof payload === 'object' ? payload : { text: payload };
+      const transcript = String(data?.text || data?.transcript || '').trim();
+      if (!transcript) return;
+      setQuestionInputText(transcript, { append: true, focus: true });
+      state.isTranscribing = false;
+      setStatus('Transcript ready (editable)');
     });
+    on('voice-transcription-error', (event, payload) => {
+      state.isTranscribing = false;
+      const msg = (payload && payload.message) || (typeof payload === 'string' ? payload : 'Transcription failed');
+      setStatus('Transcription failed');
+      appendMessage('System', `Transcription failed: ${msg}`, { type: 'error' });
+    });
+    on('question-input-sync', (event, payload) => {
+      const data = payload && typeof payload === 'object' ? payload : { text: payload };
+      if (data?.source === 'chat' || data?.source === 'chat-submit') return;
+      const { input } = getEls();
+      if (!input) return;
+      const next = String(data?.text == null ? '' : data.text);
+      if (input.value !== next) input.value = next;
+    });
+    on('submit-question-trigger', () => submitText());
     on('add-chat-message', (event, data) => {
       const msg = data && typeof data === 'object' ? data : event;
       const sender = msg?.sender || 'Interviewer';
@@ -615,10 +757,12 @@
     on('trigger-mic-toggle', () => toggleCapture());
     on('start-renderer-recognition', () => { if (!state.isRecording) startCapture(); });
     on('stop-renderer-recognition', (event, payload) => {
-      // Explicit stop (e.g. Alt+R toggle off): flush pending speech then teardown
-      const shouldFlush = payload?.flush !== false;
-      if (state.isRecording) stopCapture(shouldFlush, payload?.reason || 'manual-stop');
-      else setRecordingUI(false);
+      // Manual stop => transcribe to editable text (no auto-answer)
+      if (state.isRecording) {
+        stopAndTranscribe(payload?.reason || 'manual-stop');
+      } else {
+        setRecordingUI(false);
+      }
     });
     const onHistoryCleared = (event, payload) => {
       const reason = (payload && payload.reason) || (typeof event === 'string' ? event : 'manual');
@@ -661,18 +805,17 @@
     }
     if (input && !input.__vysperBound) {
       input.__vysperBound = true;
+      input.addEventListener('input', () => syncQuestionInput(input.value || '', 'chat'));
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitText(); }
       });
     }
     if (micBtn && !micBtn.__vysperBound) {
       micBtn.__vysperBound = true;
+      micBtn.title = 'Start Recording (Alt+R)';
       micBtn.addEventListener('click', (e) => {
         e.preventDefault();
-        const ipc = getIpc();
-        // Bind mic toggle to IPC channel (single path; renderer handles trigger/start/stop events)
-        if (ipc && ipc.send) ipc.send('toggle-voice-recording');
-        else toggleCapture();
+        toggleCapture();
       });
     }
     if (clearBtn && !clearBtn.__vysperBound) {
@@ -697,7 +840,8 @@
     if (typeof document === 'undefined') return;
     bindIpc();
     bindUI();
-    appendMessage('System', 'Vysper chat ready. Type a question (Enter) or use the mic button / Alt+R.', { type: 'system' });
+    appendMessage('System', 'Vysper chat ready. Use mic to record & transcribe into the editable question box, review/edit, then press Enter or Answer.', { type: 'system' });
+    setStatus('Ready');
   }
 
   if (typeof document !== 'undefined') {
@@ -715,7 +859,8 @@
     submitText,
     toggleCapture,
     startCapture,
-    stopCapture,
+    stopCapture: stopAndTranscribe,
+    syncQuestionInput,
     getIpc,
     getState: () => ({ ...state, pcmChunks: state.pcmChunks.length }),
   };
