@@ -16,64 +16,60 @@ function normalizeSkill(skill) {
   return String(skill || 'General').trim();
 }
 
-function isCodeOnlySkill(skill) {
-  const s = normalizeSkill(skill).toLowerCase();
-  return s === 'dsa' || s === 'programming';
+function isCodeOnlySkill(_skill) {
+  return false;
 }
 
 function stripCodeFenceMarkers(text) {
   if (typeof text !== 'string' || !text) return text || '';
-  // Remove fenced code markers that can split a single code block in the overlay
-  return text
-    .replace(/```[a-zA-Z0-9_+-]*\r?\n?/g, '')
-    .replace(/```/g, '');
+  return text.replace(/```[a-zA-Z0-9_+-]*\r?\n?/g, '').replace(/```/g, '');
 }
 
-function sanitizeStreamToken(token, skill) {
-  const t = typeof token === 'string' ? token : '';
-  if (!t) return '';
-  return isCodeOnlySkill(skill) ? stripCodeFenceMarkers(t) : t;
+function sanitizeStreamToken(token, _skill) {
+  return typeof token === 'string' ? token : '';
 }
 
-function getPromptForSkill(skill, context = {}) {
-  const normalized = normalizeSkill(skill);
-  const lower = normalized.toLowerCase();
-  const { hasAudio = false, hasImages = false } = context;
+function compactContextText(value, maxChars) {
+  const text = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  return text.length > maxChars ? `${text.slice(0, maxChars).trim()}...` : text;
+}
 
-  if (lower === 'dsa' || lower === 'programming') {
-    return [
-      'You are an expert interview coding assistant.',
-      'CRITICAL OUTPUT RULES:',
-      '- Output ONLY clean, fully-implemented, executable solution code.',
-      '- No markdown wrappers, no code fences, no prose, no commentary, and no conversational filler of any kind.',
-      '- Do NOT leave functions incomplete or use placeholders/TODOs.',
-      hasImages
-        ? '- Read all provided screenshots sequentially as parts of the same problem and solve the complete problem.'
-        : '- Solve the complete problem as stated.',
-      hasAudio ? '- The user provided spoken interview audio; infer the problem from the audio and answer directly. Do not ignore or discard any speech.' : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-  }
-
-  if (lower === 'behavioral' || lower === 'general' || lower === 'conversational') {
-    return [
-      "You are the candidate speaking directly in a live job interview. Answer every question in the first person ('I', 'my') as a confident, natural, ready-to-speak response that the user can read aloud immediately. NEVER give meta-advice (e.g., 'When answering this, focus on...'), NEVER use bullet-point coaching tips, and NEVER ask follow-up questions like 'Would you like to practice?'. Keep answers concise (3–5 sentences) and impactful.",
-      hasAudio ? 'The user provided spoken interview audio; answer the question you hear directly. Do not ignore or discard any speech.' : '',
-      hasImages ? 'Use any provided screenshots as context if relevant.' : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-  }
-
-  // Fallback (direct spoken answer)
+function buildInterviewContextPrompt(interviewContext = {}) {
+  const ctx = interviewContext && typeof interviewContext === 'object' ? interviewContext : {};
+  const company = compactContextText(ctx.company || ctx.targetCompany || '', 120);
+  const role = compactContextText(ctx.role || ctx.targetRole || '', 120);
+  const location = compactContextText(ctx.location || ctx.targetLocation || '', 120);
+  const notes = compactContextText(ctx.notes || ctx.jobDescription || ctx.jobNotes || ctx.techStackNotes || '', 900);
+  const resumeText = compactContextText(ctx.resumeText || ctx.activeResumeText || ctx.resume || '', 1400);
+  const resumeName = compactContextText(ctx.resumeName || ctx.activeResumeName || '', 120);
+  if (!resumeText && !company) return '';
   return [
-    "You are the candidate speaking directly in a live job interview. Answer every question in the first person ('I', 'my') as a confident, natural, ready-to-speak response that the user can read aloud immediately. NEVER give meta-advice (e.g., 'When answering this, focus on...'), NEVER use bullet-point coaching tips, and NEVER ask follow-up questions like 'Would you like to practice?'. Keep answers concise (3–5 sentences) and impactful.",
-    hasAudio ? 'The user provided spoken interview audio; answer the question you hear directly. Do not ignore or discard any speech.' : '',
-    hasImages ? 'Use any provided screenshots together with the query as context if relevant.' : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+    '=== CANDIDATE PROFILE & TARGET ROLE (MANDATORY GROUNDING) ===',
+    `Target Company: ${company || 'N/A'} | Target Role: ${role || 'N/A'} | Location: ${location || 'N/A'}`,
+    `Company/Role Notes: ${notes || 'N/A'}`,
+    `Candidate Active Resume${resumeName ? ` (${resumeName})` : ''}:`,
+    resumeText || 'N/A',
+    '==============================================================',
+    'STRICT GROUNDING RULE: For questions about your projects, technical skills, internships, experience, education, or why you want to join the target company/role, answer strictly using the Candidate Active Resume and Target Company details above. NEVER fabricate or invent projects not listed in the Candidate Active Resume. Do NOT dump resume details for casual greetings or simple unrelated small talk.',
+  ].join('\n');
+}
+
+function getPromptForSkill(_skill, context = {}) {
+  const { hasAudio = false, hasImages = false, interviewContextPrompt = '' } = context;
+  const contextBlock = compactContextText(interviewContextPrompt, 3600);
+  return [
+    contextBlock,
+    '',
+    "You are the candidate speaking directly in a live interview. Be natural, human, and proportional to what was asked.",
+    "RESPONSE RULES (follow strictly):",
+    "- Casual Greetings (\"hi\", \"hello\", \"how are you\"): Reply naturally and briefly in 1 short, friendly conversational sentence (e.g., \"Hi! I'm doing great, thank you. Excited to chat with you today!\"). NEVER recite your resume, university, CGPA, or company pitch in response to a simple greeting.",
+    "- Direct Factual Questions (\"what is your CGPA?\", \"which college?\", \"what technologies do you know?\"): Answer only what was asked in 1 clean, direct, humanized sentence (e.g., \"My B.Tech CGPA is 9.27 out of 10.\"). Do NOT pad factual answers with extra filler sentences about your other skills.",
+    "- Open-Ended Interview Questions (\"tell me about yourself\", \"what projects have you done?\", \"why this company?\"): Give a natural, conversational first-person answer (3–4 sentences max) grounded strictly in the Candidate Active Resume and Target Company/Role details without robotic buzzwords.",
+    "- Coding / DSA Problems (Text or Screenshot): Output clean, optimal, ready-to-run code first, followed by a brief 1–2 sentence plain-English explanation.",
+    hasImages ? "Screenshot(s) provided: read carefully. If they contain a coding/DSA problem, follow the Coding/DSA rule above." : '',
+    hasAudio ? "The user provided spoken interview audio; answer the question you hear directly. Do not ignore or discard any speech." : '',
+  ].filter(Boolean).join('\n');
 }
 
 function bufferToBase64(input) {
@@ -294,6 +290,16 @@ class LLMService {
     // Capped at last 10 turns (20 messages)
     this.conversationHistory = [];
     this.maxHistoryMessages = 20;
+    // Pre-compiled interview context (resume/company/role/location/JD) for low-latency injection
+    this.interviewContext = {
+      company: '',
+      role: '',
+      location: '',
+      jobDescription: '',
+      resumeName: '',
+      resumeText: '',
+    };
+    this.interviewContextPrompt = '';
     this.initializeClient();
   }
 
@@ -368,12 +374,52 @@ class LLMService {
     return this.initializeClient(getApiKey());
   }
 
-  getPromptForSkill(skill, context) {
-    return getPromptForSkill(skill, context);
+  setInterviewContext(context = {}) {
+    const ctx = context && typeof context === 'object' ? context : {};
+    const resumeText = compactContextText(ctx.resumeText || ctx.activeResumeText || ctx.resume || ctx.content || '', 1400);
+    const resumeName = compactContextText(ctx.resumeName || ctx.activeResumeName || '', 120);
+    const company = compactContextText(ctx.company || ctx.targetCompany || '', 120);
+    const role = compactContextText(ctx.role || ctx.targetRole || '', 120);
+    const location = compactContextText(ctx.location || ctx.targetLocation || '', 120);
+    const notes = compactContextText(ctx.notes || ctx.jobDescription || ctx.jobNotes || ctx.techStackNotes || '', 900);
+    this.interviewContext = { company, role, location, jobDescription: notes, notes, resumeName, resumeText };
+    this.interviewContextPrompt = buildInterviewContextPrompt(this.interviewContext);
+    console.log(`[Context Active] Resume: ${resumeName || '(none)'} (${resumeText.length} chars) | Company: ${company || '(none)'} | Role: ${role || '(none)'}`);
+    logger.info('Interview context cache updated', {
+      hasContext: !!this.interviewContextPrompt,
+      company, role, location, resumeName, resumeChars: resumeText.length,
+    });
+    return this.getInterviewContext();
+  }
+
+  updateInterviewContext(partial = {}) {
+    return this.setInterviewContext({ ...this.interviewContext, ...(partial || {}) });
+  }
+
+  getInterviewContext() {
+    return { ...this.interviewContext, prompt: this.interviewContextPrompt };
+  }
+
+  getPromptForSkill(skill, context = {}) {
+    return getPromptForSkill(skill, {
+      ...context,
+      interviewContextPrompt: context.interviewContextPrompt ?? this.interviewContextPrompt,
+    });
+  }
+
+  getSystemInstruction(skill, context = {}) {
+    const base = this.getPromptForSkill(skill, context);
+    const ctx = this.interviewContext || {};
+    const hasContext = !!(String(ctx.resumeText || '').trim() || String(ctx.company || '').trim());
+    const block = this.interviewContextPrompt || buildInterviewContextPrompt(ctx);
+    if (hasContext && block && !base.includes('CANDIDATE PROFILE & TARGET ROLE (MANDATORY GROUNDING)')) {
+      return `${block}\n\n${base}`;
+    }
+    return base;
   }
 
   getSystemPrompt(skill) {
-    return getPromptForSkill(skill, {});
+    return this.getPromptForSkill(skill, {});
   }
 
   buildMultimodalParts(promptPayload, skill) {
@@ -417,8 +463,13 @@ class LLMService {
     this.activeSkill = skill;
     const hasAudio = !!detectAudio(promptPayload);
     const hasImages = !hasAudio && (collectImages(promptPayload).length > 0 || Array.isArray(promptPayload));
-    const systemInstruction = getPromptForSkill(skill, { hasAudio, hasImages });
+    const systemInstruction = this.getSystemInstruction(skill, { hasAudio, hasImages });
     const parts = this.buildMultimodalParts(promptPayload, skill);
+    const ctxBlock = this.interviewContextPrompt || buildInterviewContextPrompt(this.interviewContext || {});
+    const hasCtx = !!(String(this.interviewContext?.resumeText || '').trim() || String(this.interviewContext?.company || '').trim());
+    if (hasCtx && ctxBlock) {
+      parts.unshift({ text: ctxBlock });
+    }
     const generationConfig = this.getGenerationConfig();
     const candidates = this.getModelCandidates();
     this.requestCount++;
@@ -549,6 +600,10 @@ class LLMService {
 
   async *streamAnswerFromText(promptText, activeSkill = 'General') {
     yield* this.generateStream(promptText, activeSkill);
+  }
+
+  async *streamFromText(promptText, activeSkill = 'General') {
+    yield* this.streamAnswerFromText(promptText, activeSkill);
   }
 
   async streamAnswerFromAudioPCM(accumulatedPCMBuffer, activeSkill = 'General', onTokenCallback = null) {
@@ -686,15 +741,7 @@ class LLMService {
     const audioPart = normalizePcmPart({ buffer: rawBuffer, mimeType: audioMimeType });
     if (!audioPart) return '';
 
-    const systemInstruction = [
-      'You are a fast, accurate transcription engine for interview audio.',
-      'CRITICAL RULES:',
-      '- Transcribe the provided PCM audio verbatim as plain text.',
-      '- Do NOT answer, explain, summarize, or add commentary.',
-      '- Do NOT ignore or discard any speech, including short utterances.',
-      '- Preserve the spoken question/content as accurately as possible.',
-      '- Output only the transcript text.',
-    ].join('\n');
+    const systemInstruction = 'Transcribe ONLY the exact spoken words heard in this audio clip verbatim. Do NOT guess, invent, complete sentences, or add commentary. If the audio contains only silence, background noise, or unintelligible sound, output strictly: [SILENCE]';
 
     const parts = [
       { text: 'Transcribe this interview audio verbatim. Return only the transcript text.' },

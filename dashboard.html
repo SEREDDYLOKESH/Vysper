@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vysper Dashboard</title>
+  <style>
+    :root { --bg:#0b1020; --panel:#121a2f; --panel2:#18213b; --text:#e5eefc; --muted:#9fb0cc; --line:rgba(255,255,255,.08); --accent:#5b8cff; --accent2:#22c55e; --danger:#ef4444; }
+    *{box-sizing:border-box} body{margin:0;font-family:Segoe UI,Inter,Arial,sans-serif;background:linear-gradient(180deg,#0b1020,#0e1530);color:var(--text);}
+    .wrap{max-width:1100px;margin:0 auto;padding:24px;} .header{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;margin-bottom:20px;}
+    h1{margin:0;font-size:28px} p.sub{margin:6px 0 0;color:var(--muted)}
+    .grid{display:grid;grid-template-columns:1.2fr .8fr;gap:16px} .card{background:rgba(18,26,47,.95);border:1px solid var(--line);border-radius:14px;padding:18px;backdrop-filter: blur(6px);}
+    .card h2{margin:0 0 6px;font-size:18px} .card p{margin:0 0 14px;color:var(--muted);font-size:13px}
+    label{display:block;font-size:12px;color:var(--muted);margin:10px 0 6px} input,textarea,select{width:100%;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit}
+    textarea{min-height:96px;resize:vertical} .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+    button{border:1px solid var(--line);background:#1a2542;color:var(--text);padding:10px 14px;border-radius:10px;cursor:pointer;font-weight:600}
+    button:hover{filter:brightness(1.08)} .primary{background:var(--accent);border-color:transparent;color:white} .success{background:var(--accent2);border-color:transparent;color:#052e16}
+    .danger{background:rgba(239,68,68,.15);border-color:rgba(239,68,68,.35);color:#fecaca}
+    .resume-list{display:flex;flex-direction:column;gap:8px;max-height:220px;overflow:auto;margin-top:10px}
+    .resume-item{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.02)}
+    .resume-item.active{border-color:rgba(91,140,255,.6);background:rgba(91,140,255,.08)}
+    .resume-meta{font-size:12px;color:var(--muted)} .pill{font-size:11px;padding:3px 8px;border-radius:999px;background:rgba(91,140,255,.18);color:#bfdbfe}
+    .status{margin-top:10px;font-size:12px;color:var(--muted);min-height:18px} .status.ok{color:#86efac} .status.err{color:#fca5a5}
+    .full{grid-column:1/-1} .small{font-size:12px;color:var(--muted)}
+    @media (max-width: 900px){ .grid{grid-template-columns:1fr} }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div>
+        <h1>Vysper Control Dashboard</h1>
+        <p class="sub">Configure resume, company context, and Gemini API keys before launching the stealth overlay.</p>
+      </div>
+      <div class="btns">
+        <button id="refreshBtn">Refresh</button>
+        <button id="launchOverlayBtn" class="success">Launch Stealth Overlay</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <section class="card">
+        <h2>Multi-Resume Profile Manager</h2>
+        <p>Upload .pdf, .docx, or .txt resumes, save named profiles, and switch the active resume per company.</p>
+        <label for="resumeName">Resume profile name</label>
+        <input id="resumeName" placeholder="e.g. Amazon SDE Resume" />
+        <div class="btns">
+          <button id="uploadResumeBtn" class="primary">Upload Resume (.pdf/.docx/.txt)</button>
+          <button id="setActiveResumeBtn">Set Selected as Active</button>
+          <button id="deleteResumeBtn" class="danger">Delete Selected</button>
+        </div>
+        <label for="resumeSelect">Saved resumes</label>
+        <select id="resumeSelect"></select>
+        <div id="resumeList" class="resume-list"></div>
+        <div id="resumeStatus" class="status"></div>
+      </section>
+
+      <section class="card">
+        <h2>Gemini API Key Manager</h2>
+        <p>Save primary and backup keys (replaces .env dependency for dashboard-managed runtime keys).</p>
+        <label for="apiKey1">Primary API Key (GEMINI_API_KEY_1)</label>
+        <input id="apiKey1" type="password" placeholder="Primary Gemini API key" autocomplete="off" />
+        <label for="apiKey2">Backup API Key 2 (optional)</label>
+        <input id="apiKey2" type="password" placeholder="Backup key 2" autocomplete="off" />
+        <label for="apiKey3">Backup API Key 3 (optional)</label>
+        <input id="apiKey3" type="password" placeholder="Backup key 3" autocomplete="off" />
+        <div class="btns">
+          <button id="saveKeysBtn" class="primary">Save Keys</button>
+        </div>
+        <div class="small" style="margin-top:10px">Keys are stored locally in your user profile for runtime rotation/failover.</div>
+        <div id="keysStatus" class="status"></div>
+      </section>
+
+      <section class="card full">
+        <h2>Company & Role Context Targeting</h2>
+        <p>Save and activate the live interview context. Vysper pre-compiles this into the LLM system instruction for sub-second first-token responses.</p>
+        <div class="row">
+          <div>
+            <label for="company">Target Company Name</label>
+            <input id="company" placeholder="Google, HCLTech, Amazon..." />
+          </div>
+          <div>
+            <label for="role">Target Role</label>
+            <input id="role" placeholder="Backend Developer, QA Engineer..." />
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <label for="location">Location</label>
+            <input id="location" placeholder="Hyderabad, Remote..." />
+          </div>
+          <div>
+            <label for="activeResumeLabel">Active Resume</label>
+            <input id="activeResumeLabel" disabled placeholder="No active resume selected" />
+          </div>
+        </div>
+        <label for="jobDescription">Key Job Description / Tech Stack Notes</label>
+        <textarea id="jobDescription" placeholder="Paste key JD bullets, tech stack, responsibilities, or company-specific focus areas..."></textarea>
+        <div class="btns">
+          <button id="saveContextBtn" class="primary">Save & Activate Context</button>
+          <button id="launchOverlayBtn2" class="success">Launch Stealth Overlay</button>
+        </div>
+        <div id="contextStatus" class="status"></div>
+      </section>
+    </div>
+  </div>
+  <script src="./src/ui/dashboard.js"></script>
+</body>
+</html>

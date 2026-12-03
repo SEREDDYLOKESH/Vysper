@@ -28,7 +28,7 @@ function createDispatcher({ appController, windowManager, ocrService } = {}) {
     return getWindow(windowManager, ['llmResponse', 'main']);
   }
   function getChatWindow() {
-    return getWindow(windowManager, ['chat']);
+    return null;
   }
   function getSkill(fallback = 'General') {
     return (appController && (appController.activeSkill || appController.getActiveSkill?.())) || config.get('activeSkill') || fallback;
@@ -122,7 +122,7 @@ function setupUnifiedIPC(ctx = {}) {
       if (windowManager?.broadcastToAllWindows) {
         windowManager.broadcastToAllWindows('question-input-sync', { text, source });
       } else {
-        [getWindow(windowManager, ['chat']), getWindow(windowManager, ['llmResponse', 'main'])].forEach((w) => send(w, 'question-input-sync', { text, source }));
+        [null, getWindow(windowManager, ['llmResponse', 'main'])].forEach((w) => send(w, 'question-input-sync', { text, source }));
       }
     }
   });
@@ -159,7 +159,7 @@ function setupUnifiedIPC(ctx = {}) {
 
   // Mic toggle (UI/hotkey -> chat renderer capture/transcribe)
   ipcMain.on('toggle-voice-recording', () => {
-    const chatWindow = getWindow(windowManager, ['chat']);
+    const chatWindow = null;
     send(chatWindow, 'trigger-mic-toggle');
   });
 
@@ -174,13 +174,13 @@ function setupUnifiedIPC(ctx = {}) {
     const payload = { text: String(text), source: 'legacy-transcript' };
     if (appController?.broadcastQuestionInput) appController.broadcastQuestionInput(payload.text, payload.source);
     else if (windowManager?.broadcastToAllWindows) windowManager.broadcastToAllWindows('question-input-sync', payload);
-    else send(getWindow(windowManager, ['chat']), 'question-input-sync', payload);
+    else send(null, 'question-input-sync', payload);
   });
 
   // Status forwarding
   if (!ipcMain.eventNames?.().includes?.('speech-status-update')) {
     ipcMain.on('speech-status-update', (event, status) => {
-      const chatWindow = getWindow(windowManager, ['chat']);
+      const chatWindow = null;
       send(chatWindow, 'speech-status-update', status);
     });
   }
@@ -269,7 +269,7 @@ function registerGlobalHotkeys(ctx = {}) {
       try {
         if (appController?.toggleSpeechRecognition) appController.toggleSpeechRecognition();
         else {
-          const chatWindow = getWindow(windowManager, ['chat']);
+          const chatWindow = null;
           send(chatWindow, 'trigger-mic-toggle');
         }
       } catch (e) {

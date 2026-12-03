@@ -26,10 +26,12 @@
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
     "dotenv": "^16.3.1",
+    "mammoth": "^1.8.0",
     "markdown": "^0.5.0",
     "marked": "^15.0.12",
     "microsoft-cognitiveservices-speech-sdk": "^1.40.0",
     "node-record-lpcm16": "^1.0.1",
+    "pdf-parse": "^1.1.1",
     "tesseract.js": "^6.0.1",
     "winston": "^3.17.0",
     "winston-daily-rotate-file": "^4.7.1"
@@ -39,17 +41,22 @@
     "electron-builder": "^24.13.3"
   },
   "build": {
-    "appId": "com.apple.Vysper",
+    "appId": "com.sereddylokesh.vysper",
     "productName": "Vysper",
     "directories": {
       "output": "dist"
     },
     "files": [
-      "**/*",
-      "!dist/**/*",
-      "!*.md",
-      "!.git/**/*",
-      "!.env*"
+      "main.js",
+      "preload.js",
+      "prompt-loader.js",
+      "llm-response.html",
+      "dashboard.html",
+      "src/**/*",
+      "package.json",
+      "!**/.env",
+      "!dist/**",
+      "!vysper-profile.json"
     ],
     "extraFiles": [
       {
@@ -58,7 +65,8 @@
       }
     ],
     "asarUnpack": [
-      "node_modules/**/*"
+      "node_modules/pdf-parse/**",
+      "node_modules/mammoth/**"
     ],
     "mac": {
       "category": "public.app-category.utilities",
@@ -78,7 +86,6 @@
           ]
         }
       ],
-      "icon": "assets/icons/app-icon.icns",
       "darkModeSupport": true,
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
@@ -90,19 +97,16 @@
         {
           "target": "nsis",
           "arch": [
-            "x64",
-            "ia32"
+            "x64"
           ]
         },
         {
           "target": "portable",
           "arch": [
-            "x64",
-            "ia32"
+            "x64"
           ]
         }
-      ],
-      "icon": "assets/icons/app-icon.ico"
+      ]
     },
     "linux": {
       "target": [
@@ -119,7 +123,6 @@
           ]
         }
       ],
-      "icon": "assets/icons/app-icon.png",
       "category": "Utility"
     },
     "nsis": {

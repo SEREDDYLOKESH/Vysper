@@ -4,7 +4,7 @@ const fs = require('fs');
 
 const GENERATION_CONFIG = {
   temperature: 0.1,
-  maxOutputTokens: 2048, // Prevent truncated code/responses
+  maxOutputTokens: 350, // Low-latency first-token streaming
   topP: 0.95
 };
 

@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   sendAudioPCMChunk: (buffer) => ipcRenderer.send('audio-pcm-chunk', buffer),
   processPCMAudioSubmit: (buffer, skill) => ipcRenderer.send('process-pcm-audio-submit', buffer, skill),
   transcribePcmAudio: (buffer) => ipcRenderer.invoke('transcribe-pcm-audio', buffer),
+  copyLatestAnswer: (text) => ipcRenderer.invoke('copy-latest-answer', text),
   onStreamLLMToken: (callback) => ipcRenderer.on('stream-llm-token', callback),
   onStreamChatToken: (callback) => ipcRenderer.on('stream-chat-token', callback),
   onClearResponsePanel: (callback) => ipcRenderer.on('clear-response-panel', callback),
@@ -67,8 +68,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setGeminiApiKey: (apiKey) => ipcRenderer.invoke('set-gemini-api-key', apiKey),
   getGeminiStatus: () => ipcRenderer.invoke('get-gemini-status'),
   testGeminiConnection: () => ipcRenderer.invoke('test-gemini-connection'),
+
+  // Dashboard / profile / interview context
+  openDashboard: () => ipcRenderer.invoke('dashboard-open'),
+  getDashboardState: () => ipcRenderer.invoke('dashboard-get-state'),
+  saveDashboardApiKeys: (keys) => ipcRenderer.invoke('dashboard-save-api-keys', keys),
+  saveCompanyContext: (ctx) => ipcRenderer.invoke('dashboard-save-company-context', ctx),
+  uploadResume: (payload) => ipcRenderer.invoke('dashboard-upload-resume', payload),
+  setActiveResume: (resumeId) => ipcRenderer.invoke('dashboard-set-active-resume', resumeId),
+  deleteResume: (resumeId) => ipcRenderer.invoke('dashboard-delete-resume', resumeId),
+  launchOverlayFromDashboard: () => ipcRenderer.invoke('dashboard-launch-overlay'),
+  onInterviewContextUpdated: (callback) => ipcRenderer.on('interview-context-updated', callback),
   
-  // Settings
+  // Settings (legacy compatibility)
   showSettings: () => ipcRenderer.invoke('show-settings'),
   hideSettings: () => ipcRenderer.invoke('hide-settings'),
   getSettings: () => ipcRenderer.invoke('get-settings'),
@@ -146,10 +158,12 @@ contextBridge.exposeInMainWorld('api', {
             'speech-status-update',
             'user-chat-submit',
             'submit-question',
+            'copy-latest-answer',
             'question-input-sync',
             'transcribe-pcm-audio',
             'toggle-voice-recording',
-            'clear-conversation-history'
+            'clear-conversation-history',
+            'overlay-set-ignore-mouse-events'
         ];
         if (validChannels.includes(channel)) {
             ipcRenderer.send(channel, data);
@@ -188,7 +202,9 @@ contextBridge.exposeInMainWorld('api', {
             'question-input-sync',
             'voice-transcription-result',
             'voice-transcription-error',
-            'submit-question-trigger'
+            'submit-question-trigger',
+            'interview-context-updated',
+            'dashboard-state-updated'
         ];
         if (validChannels.includes(channel)) {
             ipcRenderer.on(channel, (event, ...args) => func(...args));

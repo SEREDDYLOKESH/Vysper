@@ -10,6 +10,8 @@ node_modules/
 # Local/private app config and runtime settings
 vysper-config.json
 **/vysper-config.json
+vysper-profile.json
+**/vysper-profile.json
 *.local.json
 *.local.*.json
 local.settings*.json

@@ -12,7 +12,8 @@
     <link href="./src/styles/common.css" rel="stylesheet">
     <style>
         body {
-            background: linear-gradient(135deg, rgba(0, 0, 0, 0.4) 0%, rgba(20, 20, 20, 0.5) 100%);;
+            background: rgba(11, 14, 20, 0.88) !important;
+            backdrop-filter: blur(14px);
             -webkit-app-region: no-drag;
             color: white;
             margin: 0;
@@ -85,7 +86,10 @@
             width: 100vw;
             overflow: hidden;
             position: relative;
-            background: transparent;
+            background: rgba(11, 14, 20, 0.88) !important;
+            backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-sizing: border-box;
         }
 
         /* Universal Single-Column Full-Width Container */
@@ -145,6 +149,7 @@
         }
 
         /* Unified single code/response container */
+        * { cursor: default !important; }
         .overlay-toolbar {
             display: flex;
             align-items: center;
@@ -152,11 +157,25 @@
             gap: 8px;
             padding: 8px 10px;
             border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-            background: rgba(0, 0, 0, 0.2);
+            background: rgba(0, 0, 0, 0.28);
             -webkit-app-region: no-drag;
             flex-shrink: 0;
         }
-        .queue-badge, .copy-btn {
+        #overlay-drag-handle {
+            -webkit-app-region: drag;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 24px;
+            height: 24px;
+            border-radius: 6px;
+            color: rgba(255,255,255,0.65);
+            font-size: 14px;
+            user-select: none;
+            flex: 0 0 auto;
+        }
+        .toolbar-left, .toolbar-right { display: flex; align-items: center; gap: 8px; -webkit-app-region: no-drag; }
+        .queue-badge, .toolbar-btn, .copy-btn {
             font-size: 11px;
             line-height: 1;
             border-radius: 6px;
@@ -164,18 +183,13 @@
             border: 1px solid rgba(255,255,255,0.12);
             background: rgba(255,255,255,0.06);
             color: rgba(255,255,255,0.92);
+            -webkit-app-region: no-drag;
         }
-        .queue-badge {
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            max-width: 70%;
-        }
-        .copy-btn {
-            cursor: pointer;
-            flex-shrink: 0;
-        }
-        .copy-btn:hover { background: rgba(255,255,255,0.12); }
+        .queue-badge { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
+        .toolbar-btn, .copy-btn { cursor: default !important; }
+        .toolbar-btn:hover, .copy-btn:hover { background: rgba(255,255,255,0.12); }
+        .toolbar-btn.danger { border-color: rgba(239,68,68,0.45); color: #fecaca; }
+        .toolbar-btn.danger:hover { background: rgba(239,68,68,0.18); }
         .copy-btn.copied { border-color: rgba(34,197,94,0.5); color: #86efac; }
 
         .overlay-question-bar {
@@ -183,119 +197,78 @@
             align-items: stretch;
             gap: 8px;
             padding: 8px 10px;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-            background: rgba(0, 0, 0, 0.18);
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+            background: rgba(0, 0, 0, 0.22);
             -webkit-app-region: no-drag;
             flex-shrink: 0;
         }
         #overlay-question-input {
             flex: 1 1 auto;
             min-width: 0;
-            min-height: 34px;
-            max-height: 72px;
+            min-height: 38px;
+            max-height: 110px;
             resize: vertical;
             border-radius: 6px;
             border: 1px solid rgba(255,255,255,0.14);
             background: rgba(255,255,255,0.06);
             color: rgba(255,255,255,0.95);
-            padding: 7px 10px;
+            padding: 8px 10px;
             font-size: 12px;
             line-height: 1.35;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             outline: none;
             box-sizing: border-box;
         }
-        #overlay-question-input:focus {
-            border-color: rgba(96, 165, 250, 0.55);
-            background: rgba(255,255,255,0.09);
-        }
-        #overlay-question-input::placeholder {
-            color: rgba(255,255,255,0.45);
-        }
+        #overlay-question-input:focus { border-color: rgba(96,165,250,0.55); background: rgba(255,255,255,0.09); }
+        #overlay-question-input::placeholder { color: rgba(255,255,255,0.45); }
         #overlay-answer-btn {
-            flex: 0 0 auto;
-            align-self: stretch;
-            min-width: 72px;
-            border-radius: 6px;
-            border: 1px solid rgba(59,130,246,0.45);
-            background: rgba(59,130,246,0.22);
-            color: #dbeafe;
-            font-size: 12px;
-            font-weight: 600;
-            padding: 0 12px;
-            cursor: pointer;
-            -webkit-app-region: no-drag;
+            flex: 0 0 auto; align-self: stretch; min-width: 88px; border-radius: 6px;
+            border: 1px solid rgba(59,130,246,0.45); background: rgba(59,130,246,0.22); color: #dbeafe;
+            font-size: 12px; font-weight: 600; padding: 0 12px; cursor: pointer; -webkit-app-region: no-drag;
         }
-        #overlay-answer-btn:hover {
-            background: rgba(59,130,246,0.34);
-            border-color: rgba(96,165,250,0.65);
-        }
-        #overlay-answer-btn:disabled {
-            opacity: 0.55;
-            cursor: not-allowed;
-        }
+        #overlay-answer-btn:hover { background: rgba(59,130,246,0.34); border-color: rgba(96,165,250,0.65); }
+        #overlay-answer-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+        .mic-btn { min-width: 44px; padding: 0 10px; font-size: 14px; display: inline-flex; align-items: center; justify-content: center; position: relative; }
+        .mic-btn.recording { border-color: rgba(239,68,68,0.95) !important; box-shadow: 0 0 0 2px rgba(239,68,68,0.25); animation: micPulse 1s ease-in-out infinite; }
+        .mic-btn.recording::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #ef4444; position: absolute; top: 4px; right: 4px; }
+        .mic-btn.transcribing { border-color: rgba(250,204,21,0.85) !important; color: #fde68a; }
+        @keyframes micPulse { 0%,100% { box-shadow: 0 0 0 2px rgba(239,68,68,0.20); } 50% { box-shadow: 0 0 0 5px rgba(239,68,68,0.08); } }
 
         .full-content {
-            flex: 1 1 auto;
-            min-height: 0;
-            width: 100% !important;
-            max-width: 100% !important;
-            padding: 0;
-            box-sizing: border-box;
-            overflow: hidden;
-            position: relative;
-            display: flex;
-            flex-direction: column;
+            flex: 1 1 auto; min-height: 0; width: 100% !important; max-width: 100% !important;
+            padding: 0; box-sizing: border-box; overflow: hidden; position: relative; display: flex; flex-direction: column;
         }
-
         .full-content-inner {
-            flex: 1 1 auto;
-            min-height: 0;
-            height: auto;
-            width: 100% !important;
-            max-width: 100% !important;
-            max-height: 80vh;
-            background-color: rgba(255, 255, 255, 0.05);
-            backdrop-filter: blur(10px);
-            border-radius: 0 0 0.5rem 0.5rem;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            border-top: none;
-            overflow-y: auto;
-            overflow-x: auto;
-            padding: 0;
-            box-sizing: border-box;
-            scroll-behavior: smooth;
+            flex: 1 1 auto; min-height: 0; width: 100% !important; max-width: 100% !important;
+            background: rgba(11, 14, 20, 0.88) !important;
+            backdrop-filter: blur(14px);
+            overflow-y: auto; overflow-x: hidden; padding: 10px; box-sizing: border-box; scroll-behavior: smooth;
         }
-
-        /* Single unified response container (prevents split code blocks/indentation drift) */
-        #response-panel, pre#response-panel, .response-container, #response-content pre, .full-content-inner pre {
-            display: block;
-            width: 100% !important;
-            max-width: 100% !important;
-            min-height: 100%;
-            box-sizing: border-box !important;
-            margin: 0 !important;
-            padding: 14px 16px !important;
-            background: transparent !important;
-            border: none !important;
-            color: #e5e7eb;
-            font-family: 'Consolas', 'Fira Code', 'Courier New', monospace !important;
-            font-size: 13px;
-            line-height: 1.5;
-            white-space: pre !important;
-            overflow-x: auto;
-            overflow-y: visible;
-            tab-size: 4 !important;
-            text-align: left !important;
-            word-break: normal !important;
-            overflow-wrap: normal !important;
+        #qa-stream-feed { display: flex; flex-direction: column; gap: 10px; width: 100%; background: rgba(11, 14, 20, 0.88) !important; }
+        .qa-card {
+            border: 1px solid rgba(255,255,255,0.14); border-radius: 10px; background: rgba(18, 22, 32, 0.92);
+            overflow: hidden; box-shadow: 0 4px 18px rgba(0,0,0,0.28);
         }
-        #response-panel * {
-            margin: 0 !important;
-            white-space: inherit !important;
-            font-family: inherit !important;
-            tab-size: 4 !important;
+        .qa-meta { font-size: 11px; color: rgba(255,255,255,0.6); padding: 8px 12px 0 12px; user-select: none; }
+        .qa-question {
+            padding: 8px 12px 10px 12px; border-bottom: 1px solid rgba(255,255,255,0.08);
+            color: rgba(255,255,255,0.98); font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word;
         }
+        .qa-question, .qa-question-text { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); }
+        .qa-question .qa-label, .qa-answer .qa-label { display: block; font-size: 11px; font-weight: 700; letter-spacing: .02em; margin-bottom: 4px; color: #93c5fd; text-shadow: none; }
+        .qa-answer .qa-label { color: #86efac; }
+        .qa-answer { padding: 10px 12px 12px 12px; user-select: text; }
+        .qa-answer, .qa-answer-text, .qa-answer pre { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); }
+        .qa-answer pre {
+            margin: 0; padding: 0; background: transparent !important; border: none !important; color: #f3f4f6;
+            font-family: 'Consolas', 'Fira Code', 'Courier New', monospace !important; font-size: 13px; line-height: 1.5;
+            white-space: pre-wrap; word-break: break-word; tab-size: 4; overflow: visible; user-select: text;
+        }
+        .qa-answer pre.code-mode { white-space: pre; overflow-x: auto; word-break: normal; }
+        .qa-status { font-size: 11px; color: rgba(255,255,255,0.55); margin-top: 6px; }
+        .qa-card.streaming { border-color: rgba(96,165,250,0.35); }
+        .qa-card.error { border-color: rgba(239,68,68,0.35); }
+        .hidden { display: none !important; }
 
         /* Hide scrollbars completely while maintaining scrollability */
         .panel-content::-webkit-scrollbar, 
@@ -491,7 +464,7 @@
 <body class="text-white">
     <div class="main-container">
         <!-- Loading State -->
-        <div id="loading" class="loading">
+        <div id="loading" class="loading hidden">
             <div class="loading-compact">
                 <span class="text-gray-300 text-sm font-medium mr-2">Analyzing</span>
                 <div class="dots-container">
@@ -503,619 +476,348 @@
         </div>
 
         <!-- Response Content -->
-        <div id="response-content" class="content-area response-container hidden">
-            <!-- Split Layout -->
-            <div id="split-layout" class="split-layout hidden">
-                <!-- Text Panel -->
-                <div class="text-panel">
-                    <div class="panel-content" tabindex="0">
-                        <div id="text-content" class="markdown-content"></div>
+        <div id="response-content" class="content-area response-container">
+            <div id="split-layout" class="split-layout hidden"></div>
+            <div id="full-content" class="full-content">
+                <div class="overlay-toolbar" id="overlay-toolbar">
+                    <div class="toolbar-left">
+                        <div id="overlay-drag-handle" title="Drag overlay">⋮⋮</div>
+                        <span id="screenshotQueueBadge" class="queue-badge">📸 Screenshots Queued: 0 (Press Ctrl+Enter to Solve)</span>
                     </div>
-                </div>
-
-                <!-- Code Panel -->
-                <div class="code-panel">
-                    <div class="panel-content" tabindex="0">
-                        <div id="code-content"></div>
+                    <div class="toolbar-right">
+                        <button id="overlay-screenshot-btn" class="toolbar-btn" type="button" title="Capture screenshot (Ctrl+Shift+S)">📷</button>
+                        <button id="overlay-copy-btn" class="copy-btn" type="button" title="Copy latest answer (Ctrl+Shift+Y)">Copy</button>
+                        <button id="overlay-setup-btn" class="toolbar-btn" type="button" title="Open Dashboard (Setup)">Setup</button>
+                        <button id="overlay-quit-btn" class="toolbar-btn danger" type="button" title="Quit Vysper">✕</button>
                     </div>
-                </div>
-            </div>
-
-            <!-- Full Content (unified single response container) -->
-            <div id="full-content" class="full-content hidden">
-                <div class="overlay-toolbar">
-                    <span id="screenshotQueueBadge" class="queue-badge">📸 Screenshots Queued: 0 (Press Ctrl+Enter to Solve)</span>
-                    <button id="copy-response-btn" class="copy-btn" type="button" title="Copy code (Ctrl+Shift+Y)">Copy</button>
-                </div>
-                <div class="overlay-question-bar">
-                    <textarea id="overlay-question-input" placeholder="Recorded question appears here (editable)..."></textarea>
-                    <button id="overlay-answer-btn" type="button" title="Submit question (Ctrl+Enter)">Answer</button>
                 </div>
                 <div class="full-content-inner" tabindex="0">
-                    <pre id="response-panel" class="code-output" spellcheck="false"></pre>
+                    <div id="qa-stream-feed" aria-live="polite"></div>
+                </div>
+                <div class="overlay-question-bar">
+                    <textarea id="overlay-question-input" placeholder="Type or record a question... (Enter to send, Shift+Enter for newline)"></textarea>
+                    <button id="overlay-mic-btn" class="toolbar-btn mic-btn" type="button" title="Start/Stop mic (Alt+R)">🎤</button>
+                    <button id="overlay-answer-btn" type="button" title="Send question (Enter / Ctrl+Enter)">Chat</button>
                 </div>
             </div>
         </div>
     </div>
 
     <script>
-        let currentLayout = 'full';
-        let hasCode = false;
         let currentSkill = 'dsa';
         let isInteractive = false;
         let scrollableElements = [];
-
-        // Configure marked for better rendering
-        marked.setOptions({
-            highlight: function(code, lang) {
-                if (Prism.languages[lang]) {
-                    return Prism.highlight(code, Prism.languages[lang], lang);
-                }
-                return code;
-            },
-            breaks: true,
-            gfm: true
-        });
+        let qaCount = 0;
+        let activeCard = null;
+        let activeAnswerPre = null;
+        let pendingStreamText = '';
+        let streamFlushRaf = null;
+        let mic = { isRecording:false, isTranscribing:false, audioContext:null, processor:null, analyser:null, micSource:null, sysSource:null, sysStream:null, mixedGain:null, pcmChunks:[], micStream:null };
 
         function ipcPayload(eventOrPayload, maybePayload) {
-            // Handle both raw ipcRenderer.on(event, payload) and stripped callback(payload)
             if (maybePayload !== undefined) return maybePayload;
-            if (eventOrPayload && typeof eventOrPayload === 'object' && ('sender' in eventOrPayload || 'preventDefault' in eventOrPayload)) {
-                return undefined;
-            }
+            if (eventOrPayload && typeof eventOrPayload === 'object' && ('sender' in eventOrPayload || 'preventDefault' in eventOrPayload)) return undefined;
             return eventOrPayload;
         }
-
-        function getOverlayQuestionInput() {
-            return document.getElementById('overlay-question-input');
+        function getOverlayQuestionInput(){ return document.getElementById('overlay-question-input'); }
+        function getFeed(){ return document.getElementById('qa-stream-feed'); }
+        function scrollFeedToBottom(smooth=true){ const el=document.querySelector('.full-content-inner'); if(el) el.scrollTo({top:el.scrollHeight,behavior:smooth?'smooth':'auto'}); }
+        function syncOverlayQuestionInput(value, source='overlay'){
+            const payload={text:String(value==null?'':value), source};
+            try{
+                if (window.ipcRenderer?.send) window.ipcRenderer.send('question-input-sync', payload);
+                else if (window.electronAPI?.send) window.electronAPI.send('question-input-sync', payload);
+                else if (window.api?.send) window.api.send('question-input-sync', payload);
+            }catch(_){}
         }
-
-        function syncOverlayQuestionToOthers(text) {
-            const payload = { text: String(text == null ? '' : text), source: 'overlay' };
-            try {
-                if (window.ipcRenderer && typeof window.ipcRenderer.send === 'function') {
-                    window.ipcRenderer.send('question-input-sync', payload);
-                } else if (window.electronAPI && typeof window.electronAPI.send === 'function') {
-                    window.electronAPI.send('question-input-sync', payload);
-                }
-            } catch (e) {
-                console.warn('Failed to sync overlay question:', e);
+        function setOverlayAnswerButtonState(isGenerating){
+            const btn=document.getElementById('overlay-answer-btn'); if(!btn) return;
+            btn.disabled=!!isGenerating;
+            btn.textContent=isGenerating?'Answering...':'Chat';
+            btn.title=isGenerating?'Generating answer...':'Send question (Enter / Ctrl+Enter)';
+        }
+        function isLikelyCode(text){
+            const t=String(text||''); if (/^```/.test(t)) return true;
+            const lines=t.split(/\r?\n/).filter(Boolean);
+            const codey=lines.filter(l=>/(^\s{2,}\S)|[{};=<>]|^\s*(def|class|function|if|for|while|return|import|from|#include|public|private|const|let|var)\b/.test(l)).length;
+            return lines.length>0 && (codey/Math.max(1,lines.length))>0.45;
+        }
+        function sanitizeResponseText(text){ return typeof text==='string' ? text.replace(/\`\`\`[a-zA-Z0-9_+-]*\r?\n?/g,'').replace(/\`\`\`/g,'') : ''; }
+        function ensureCard(questionText){
+            qaCount += 1;
+            const feed=getFeed();
+            const card=document.createElement('section');
+            card.className='qa-card streaming'; card.dataset.qn=String(qaCount);
+            const q=document.createElement('div'); q.className='qa-question';
+            q.innerHTML = '<span class="qa-label">Question #'+qaCount+'</span>';
+            const qb=document.createElement('div'); qb.textContent=String(questionText||'').trim(); q.appendChild(qb);
+            const a=document.createElement('div'); a.className='qa-answer';
+            a.innerHTML = '<span class="qa-label">Answer #'+qaCount+'</span>';
+            const pre=document.createElement('pre'); pre.className='qa-answer-text answer-body'; pre.textContent='Generating answer...'; a.appendChild(pre);
+            const status=document.createElement('div'); status.className='qa-status'; status.textContent='Streaming...'; a.appendChild(status);
+            card.appendChild(q); card.appendChild(a); feed.appendChild(card);
+            activeCard=card; activeAnswerPre=pre; pendingStreamText='';
+            if (streamFlushRaf){ cancelAnimationFrame(streamFlushRaf); streamFlushRaf=null; }
+            scrollFeedToBottom(true); return card;
+        }
+        function appendTokenToActiveCard(token){
+            if (!activeCard || !activeAnswerPre) ensureCard(window.__pendingQuestionLabel || getOverlayQuestionInput()?.value || 'Screenshot / Question');
+            const t=String(token||''); if(!t) return;
+            if (activeAnswerPre.textContent==='Generating answer...') activeAnswerPre.textContent='';
+            pendingStreamText += t;
+            if (streamFlushRaf) { cancelAnimationFrame(streamFlushRaf); streamFlushRaf = null; }
+            activeAnswerPre.textContent = pendingStreamText;
+            activeAnswerPre.classList.toggle('code-mode', isLikelyCode(pendingStreamText));
+            scrollFeedToBottom(false);
+        }
+        function finalizeActiveCard(errorMsg){
+            if (streamFlushRaf){ cancelAnimationFrame(streamFlushRaf); streamFlushRaf=null; }
+            if (activeAnswerPre){
+                const text=pendingStreamText || activeAnswerPre.textContent || '';
+                activeAnswerPre.textContent=sanitizeResponseText(text);
+                activeAnswerPre.classList.toggle('code-mode', isLikelyCode(activeAnswerPre.textContent));
             }
-        }
-
-        let __overlaySubmitting = false;
-        let __overlaySubmitLockUntil = 0;
-        let __overlayAnswering = false;
-
-        function setOverlayAnswerButtonState(answering) {
-            const btn = document.getElementById('overlay-answer-btn');
-            if (!btn) return;
-            __overlayAnswering = !!answering;
-            btn.disabled = !!answering;
-            btn.textContent = answering ? 'Answering...' : 'Answer';
-            btn.setAttribute('aria-busy', answering ? 'true' : 'false');
-        }
-
-        function showOverlayGeneratingState() {
-            try {
-                const panel = getResponsePanel();
-                if (panel) panel.textContent = 'Generating answer...';
-                const responseElement = document.getElementById('response-content');
-                const loadingElement = document.getElementById('loading');
-                if (responseElement) responseElement.classList.remove('hidden');
-                if (loadingElement) {
-                    loadingElement.classList.add('hidden');
-                    loadingElement.style.display = 'none';
-                }
-                document.getElementById('split-layout')?.classList.add('hidden');
-                document.getElementById('full-content')?.classList.remove('hidden');
-            } catch (_) {}
-        }
-
-        function submitOverlayQuestion() {
-            const input = getOverlayQuestionInput();
-            const text = String(input?.value || '').trim();
-            if (!text) return;
-            const now = Date.now();
-            if (__overlaySubmitting || now < __overlaySubmitLockUntil) return;
-            __overlaySubmitting = true;
-            __overlaySubmitLockUntil = now + 500;
-            setOverlayAnswerButtonState(true);
-            showOverlayGeneratingState();
-            try {
-                // Keep main state in sync before submit
-                syncOverlayQuestionToOthers(text);
-                if (window.ipcRenderer && typeof window.ipcRenderer.invoke === 'function') {
-                    window.ipcRenderer.invoke('submit-question', text).catch(() => {
-                        setOverlayAnswerButtonState(false);
-                    });
-                } else if (window.ipcRenderer && typeof window.ipcRenderer.send === 'function') {
-                    window.ipcRenderer.send('submit-question', text);
-                } else if (window.electronAPI && typeof window.electronAPI.send === 'function') {
-                    window.electronAPI.send('submit-question', text);
-                }
-            } catch (e) {
-                console.error('Failed to submit overlay question:', e);
-                setOverlayAnswerButtonState(false);
-            } finally {
-                setTimeout(() => { __overlaySubmitting = false; }, 500);
+            if (activeCard){
+                activeCard.classList.remove('streaming');
+                if (errorMsg) activeCard.classList.add('error');
+                const status=activeCard.querySelector('.qa-status'); if (status) status.textContent = errorMsg ? String(errorMsg) : 'Done';
             }
+            setOverlayAnswerButtonState(false); scrollFeedToBottom(true);
         }
-
-        function wireOverlayQuestionControls() {
-            const input = getOverlayQuestionInput();
-            const btn = document.getElementById('overlay-answer-btn');
-            if (input && !input.__vysperBound) {
-                input.__vysperBound = true;
-                input.addEventListener('input', () => syncOverlayQuestionToOthers(input.value || ''));
-                input.addEventListener('keydown', (e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                        e.preventDefault();
-                        submitOverlayQuestion();
-                    }
-                });
-            }
-            if (btn && !btn.__vysperBound) {
-                btn.__vysperBound = true;
-                btn.addEventListener('click', (e) => {
-                    e.preventDefault();
-                    submitOverlayQuestion();
-                });
-            }
+        function getLatestAnswerElement(){
+            const feed = document.getElementById('qa-stream-feed');
+            const lastCard = feed?.querySelector('.qa-card:last-child');
+            return lastCard?.querySelector('.qa-answer-text, .answer-body, .qa-answer pre') || null;
         }
-
-        // Set up event listeners using electronAPI from preload script
-        if (window.electronAPI) {
-            window.electronAPI.onShowLoading(() => {
-                showLoadingState();
-            });
-
-            // Unified single-panel streaming (preserves indentation, strips fences)
-            window.electronAPI.receive && window.electronAPI.receive('clear-response-panel', () => {
-                const panel = getResponsePanel();
-                if (panel) panel.textContent = __overlayAnswering ? 'Generating answer...' : '';
-                if (__overlayAnswering) {
-                    showOverlayGeneratingState();
-                } else {
-                    showLoadingState();
-                }
-            });
-            window.electronAPI.receive && window.electronAPI.receive('stream-llm-token', (eventOrToken, maybeToken) => {
-                const token = ipcPayload(eventOrToken, maybeToken);
-                const panel = getResponsePanel();
-                if (!panel) return;
-                if (document.getElementById('loading') && !document.getElementById('loading').classList.contains('hidden')) {
-                    hideLoadingState();
-                }
-                if (document.getElementById('response-content')?.classList.contains('hidden')) {
-                    document.getElementById('response-content').classList.remove('hidden');
-                }
-                document.getElementById('split-layout')?.classList.add('hidden');
-                document.getElementById('full-content')?.classList.remove('hidden');
-                if (panel.textContent === 'Generating answer...') panel.textContent = '';
-                if (__overlayAnswering) setOverlayAnswerButtonState(false);
-                panel.textContent += stripFenceMarkers(String(token || ''));
-                const container = document.querySelector('.full-content-inner');
-                if (container) container.scrollTop = container.scrollHeight;
-            });
-            window.electronAPI.receive && window.electronAPI.receive('stream-chat-end', () => {
-                setOverlayAnswerButtonState(false);
-            });
-            window.electronAPI.receive && window.electronAPI.receive('speech-status-update', (eventOrPayload, maybePayload) => {
-                const payload = ipcPayload(eventOrPayload, maybePayload);
-                const text = typeof payload === 'string' ? payload : (payload?.status || payload?.message || '');
-                if (text && /^error\b|response error|failed|quota|exhausted|transcription failed/i.test(String(text))) {
-                    setOverlayAnswerButtonState(false);
-                }
-            });
-            window.electronAPI.receive && window.electronAPI.receive('screenshot-queue-updated', (eventOrPayload, maybePayload) => {
-                const payload = ipcPayload(eventOrPayload, maybePayload) || {};
-                const badge = document.getElementById('screenshotQueueBadge');
-                if (!badge) return;
-                const count = payload?.count || 0;
-                badge.textContent = payload?.message || `📸 Screenshots Queued: ${count} (Press Ctrl+Enter to Solve)`;
-            });
-            window.electronAPI.receive && window.electronAPI.receive('question-input-sync', (eventOrPayload, maybePayload) => {
-                const payload = ipcPayload(eventOrPayload, maybePayload);
-                const data = payload && typeof payload === 'object' ? payload : { text: payload };
-                if (data?.source === 'overlay') return;
-                const input = getOverlayQuestionInput();
-                if (!input) return;
-                const next = String(data?.text == null ? '' : data.text);
-                if (input.value !== next) input.value = next;
-            });
-            window.electronAPI.receive && window.electronAPI.receive('submit-question-trigger', () => {
-                submitOverlayQuestion();
-            });
-
-            window.electronAPI.onDisplayLlmResponse((event, data) => {
-                const response = (typeof data === 'string') ? data : (data?.content || data?.response);
-
-                // Check if window is still small (compact size) and request expansion
-                if (window.innerWidth < 500 || window.innerHeight < 300) {
-                    if (response) {
-                        const codeBlocks = extractCodeBlocks(response);
-                        const contentMetrics = calculateContentMetrics(response, codeBlocks);
-
-                        window.electronAPI.expandLlmWindow(contentMetrics)
-                            .then(() => {
-                                setTimeout(() => {
-                                    hideLoadingState();
-                                    displayResponse(data);
-                                    setupScrolling();
-                                    setTimeout(verifyDisplayState, 300);
-                                }, 200);
-                            })
-                            .catch(error => {
-                                console.error('Failed to expand window:', error);
-                                hideLoadingState();
-                                displayResponse(data);
-                                setupScrolling();
-                                setTimeout(verifyDisplayState, 300);
-                            });
-                    } else {
-                        hideLoadingState();
-                        displayResponse(data);
-                        setupScrolling();
-                        setTimeout(verifyDisplayState, 400);
-                    }
-                } else {
-                    hideLoadingState();
-                    displayResponse(data);
-                    setupScrolling();
-                    setTimeout(verifyDisplayState, 500);
-                }
-            });
-
-            const copyBtn = document.getElementById('copy-response-btn');
-            if (copyBtn) copyBtn.addEventListener('click', (e) => { e.preventDefault(); copyResponsePanelText(); });
-            wireOverlayQuestionControls();
-        } else {
-            console.error('electronAPI not available! Cannot set up event listeners.');
-        }
-
-        function showLoadingState() {
-            const loadingElement = document.getElementById('loading');
-            const responseElement = document.getElementById('response-content');
-            
-            if (loadingElement) {
-                loadingElement.classList.remove('hidden');
-                loadingElement.style.display = ''; // Remove any forced display styles
-            }
-            
-            if (responseElement) {
-                responseElement.classList.add('hidden');
-            }
-            
-            console.log('Loading state shown - should see Analyzing...');
-        }
-
-        function hideLoadingState() {
-            const loadingElement = document.getElementById('loading');
-            if (loadingElement) {
-                loadingElement.classList.add('hidden');
-                loadingElement.style.display = 'none'; // Force hide
-                console.log('Loading state hidden');
-            } else {
-                console.error('Loading element not found!');
-            }
-        }
-
-        function calculateContentMetrics(response, codeBlocks) {
-            // Count lines in the response
-            const lineCount = response.split('\n').length;
-            
-            // Check for long lines (over 80 characters)
-            const hasLongLines = response.split('\n').some(line => line.length > 80);
-            
-            // Count code blocks
-            const codeBlockCount = codeBlocks.length;
-            
-            // Estimate content complexity
-            const hasCode = codeBlockCount > 0;
-            const isLongContent = lineCount > 30;
-            const hasMultipleCodeBlocks = codeBlockCount > 2;
-            
-            return {
-                lineCount,
-                hasLongLines,
-                codeBlocks: codeBlockCount,
-                hasCode,
-                isLongContent,
-                hasMultipleCodeBlocks,
-                complexity: isLongContent || hasMultipleCodeBlocks ? 'high' : hasCode ? 'medium' : 'low'
-            };
-        }
-
-        function displayResponse(data) {
-            // Show content
-            const responseElement = document.getElementById('response-content');
-            
-            if (responseElement) {
-                responseElement.classList.remove('hidden');
-            }
-
-            // Parse the response - check both content and response properties for compatibility
-            const response = (typeof data === 'string') ? data : (data?.content || data?.response);
-            
-            if (!response) {
-                console.error('No response data received', {
-                    dataKeys: Object.keys(data),
-                    hasContent: !!data.content,
-                    hasResponse: !!data.response
-                });
-                return;
-            }
-            
-            // Check if response contains code blocks
-            const codeBlocks = extractCodeBlocks(response);
-            hasCode = codeBlocks.length > 0;
-
-            // Calculate content metrics for dynamic sizing
-            const contentMetrics = calculateContentMetrics(response, codeBlocks);
-
-            // Universal single-column full-width layout for ALL skill modes (DSA, Programming, System Design, General)
-            displayFullLayout(response);
-            
-            // Request dynamic window sizing based on content
-            setTimeout(() => {
-                window.electronAPI.resizeLlmWindowForContent(contentMetrics)
-                    .then(result => {
-                    })
-                    .catch(error => {
-                        console.error('Failed to resize window:', error);
-                    });
-            }, 200);
-        }
-
-        function setupScrolling() {
-            // Set up scrollable elements for universal single-column layout
-            setTimeout(() => {
-                scrollableElements = [
-                    document.querySelector('.full-content-inner'),
-                    document.querySelector('.text-panel .panel-content'),
-                    document.querySelector('.code-panel .panel-content')
-                ].filter(el => el !== null);
-                // Reset scroll positions and ensure elements are focusable
-                scrollableElements.forEach(element => {
-                    element.scrollTop = 0;
-                    element.scrollLeft = 0;
-                    element.setAttribute('tabindex', '0');
-                });
-
-                // Enable scrolling if interactive mode is on
-                if (isInteractive) {
-                    enableScrolling();
-                }
-            }, 100);
-        }
-
-        function enableScrolling() {
-            scrollableElements.forEach(element => {
-                if (element) {
-                    // Enable mouse/trackpad scrolling with smooth behavior
-                    element.style.scrollBehavior = 'smooth';
-                    
-                    // Add mouse enter handler to ensure focus for scrolling
-                    element.addEventListener('mouseenter', handleMouseEnter, { passive: true });
-                    element.addEventListener('mouseleave', handleMouseLeave, { passive: true });
-                    
-                    // Add wheel event for enhanced scrolling
-                    element.addEventListener('wheel', handleWheelScroll, { passive: false });
-                    
-                }
-            });
-        }
-
-        function disableScrolling() {
-            scrollableElements.forEach(element => {
-                if (element) {
-                    element.removeEventListener('mouseenter', handleMouseEnter);
-                    element.removeEventListener('mouseleave', handleMouseLeave);
-                    element.removeEventListener('wheel', handleWheelScroll);
-                }
-            });
-        }
-
-        function handleMouseEnter(e) {
-            // Focus the element for keyboard scrolling and ensure it's ready for mouse scrolling
-            e.target.focus({ preventScroll: true });
-            e.target.style.cursor = 'grab';
-        }
-
-        function handleMouseLeave(e) {
-            e.target.style.cursor = 'default';
-        }
-
-        function handleWheelScroll(e) {
-            // Allow natural scrolling behavior
-            // Don't prevent default to maintain smooth native scrolling
-            logger.info('Wheel scroll detected on element');
-        }
-
-        function extractCodeBlocks(text) {
-            const codeBlockRegex = /```(\w+)?\n([\s\S]*?)```/g;
-            const blocks = [];
-            let match;
-
-            while ((match = codeBlockRegex.exec(text)) !== null) {
-                blocks.push({
-                    language: match[1] || 'text',
-                    code: match[2].trim(),
-                    fullMatch: match[0]
-                });
-            }
-
-            return blocks;
-        }
-
-        function displaySplitLayout(response, codeBlocks) {
-            // Universal single-column full-width layout across ALL skill modes
-            displayFullLayout(response);
-        }
-
-        function stripFenceMarkers(text) {
-            if (typeof text !== 'string' || !text) return '';
-            return text.replace(/```[a-zA-Z0-9_+-]*\r?\n?/g, '').replace(/```/g, '');
-        }
-
-        function getResponsePanel() {
-            return document.getElementById('response-panel') || document.getElementById('full-markdown');
-        }
-
-        function copyResponsePanelText() {
-            const panel = getResponsePanel();
-            if (!panel) return;
-            const text = panel.textContent || '';
-            const btn = document.getElementById('copy-response-btn');
+        function copyResponsePanelText(){
+            const latest = getLatestAnswerElement();
+            let text = String(latest?.innerText || latest?.textContent || '').trim();
+            text = text.replace(/\n?Done\s*$/i, '').trim();
+            const btn = document.getElementById('overlay-copy-btn') || document.getElementById('copy-response-btn');
             const done = () => {
                 if (!btn) return;
-                const old = btn.textContent;
-                btn.textContent = 'Copied';
+                const old = btn.dataset.origText || btn.textContent || 'Copy';
+                btn.dataset.origText = old;
+                btn.textContent = 'Copied! ✓';
                 btn.classList.add('copied');
-                setTimeout(() => { btn.textContent = old || 'Copy'; btn.classList.remove('copied'); }, 1200);
+                setTimeout(() => { btn.textContent = old; btn.classList.remove('copied'); }, 1500);
             };
+            try { window.electronAPI?.copyLatestAnswer?.(text); } catch (_) {}
+            try { window.api?.send?.('copy-latest-answer', text); } catch (_) {}
             try {
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    navigator.clipboard.writeText(text).then(done).catch(() => {});
-                } else if (window.electronAPI && window.electronAPI.clipboardWriteText) {
-                    window.electronAPI.clipboardWriteText(text); done();
+                if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                    navigator.clipboard.writeText(text).then(done).catch(() => done());
+                } else {
+                    done();
                 }
-            } catch (_) {}
+            } catch (_) { done(); }
         }
 
-        function displayFullLayout(response) {
-            // Show full layout, hide split layout
-            document.getElementById('split-layout').classList.add('hidden');
-            document.getElementById('full-content').classList.remove('hidden');
+        let _overlaySubmitLockUntil=0, _overlaySubmitting=false;
+        function submitOverlayQuestion(textOverride){
+            const input=getOverlayQuestionInput(); if(!input) return;
+            const text=String(textOverride!=null?textOverride:input.value||'').trim(); if(!text) return;
+            const now=Date.now(); if(_overlaySubmitting && now < _overlaySubmitLockUntil) return;
+            _overlaySubmitting=true; _overlaySubmitLockUntil=now+500;
+            setOverlayAnswerButtonState(true); ensureCard(text);
+            input.value=''; syncOverlayQuestionInput('', 'overlay-submitted');
+            try{
+                const p = window.electronAPI?.submitQuestion ? window.electronAPI.submitQuestion(text)
+                        : window.ipcRenderer?.invoke ? window.ipcRenderer.invoke('submit-question', text)
+                        : null;
+                if (p && typeof p.catch==='function') p.catch(e=>finalizeActiveCard('Error: '+(e?.message||e)));
+                else if (!p && window.api?.send) window.api.send('submit-question', text);
+                else if (!p && window.ipcRenderer?.send) window.ipcRenderer.send('submit-question', text);
+            }catch(e){ finalizeActiveCard('Error: '+(e?.message||e)); }
+            finally { setTimeout(()=>{ _overlaySubmitting=false; }, 500); }
+        }
 
-            const panel = getResponsePanel();
-            const text = stripFenceMarkers(String(response || ''));
-            if (panel) {
-                panel.textContent = text;
-                panel.style.whiteSpace = 'pre';
-                panel.style.tabSize = '4';
+        function wireOverlayQuestionControls(){
+            const input=getOverlayQuestionInput(); const btn=document.getElementById('overlay-answer-btn');
+            if (input && !input.__vysperOverlayBound){
+                input.__vysperOverlayBound=true;
+                input.addEventListener('input', ()=>syncOverlayQuestionInput(input.value,'overlay'));
+                input.addEventListener('keydown', (e)=>{
+                    if (e.key==='Enter' && !e.shiftKey){ e.preventDefault(); submitOverlayQuestion(); }
+                    else if ((e.ctrlKey||e.metaKey) && e.key==='Enter'){ e.preventDefault(); submitOverlayQuestion(); }
+                });
             }
+            if (btn && !btn.__vysperOverlayBound){ btn.__vysperOverlayBound=true; btn.addEventListener('click',(e)=>{ e.preventDefault(); submitOverlayQuestion(); }); }
+            const setupBtn=document.getElementById('overlay-setup-btn');
+            if (setupBtn && !setupBtn.__vysperBound){ setupBtn.__vysperBound=true; setupBtn.addEventListener('click', ()=>{ try{ window.electronAPI?.openDashboard?.(); }catch(_){} }); }
+            const quitBtn=document.getElementById('overlay-quit-btn');
+            if (quitBtn && !quitBtn.__vysperBound){ quitBtn.__vysperBound=true; quitBtn.addEventListener('click', ()=>{ try{ window.api?.send?.('quit-app'); }catch(_){ try{ window.ipcRenderer?.send?.('quit-app'); }catch(_){} } }); }
+            const screenshotBtn=document.getElementById('overlay-screenshot-btn');
+            if (screenshotBtn && !screenshotBtn.__vysperBound){ screenshotBtn.__vysperBound=true; screenshotBtn.addEventListener('click', async ()=>{ try{ await window.electronAPI?.takeScreenshot?.(); }catch(e){ console.warn('Screenshot failed', e); } }); }
+            const micBtn=document.getElementById('overlay-mic-btn');
+            if (micBtn && !micBtn.__vysperBound){ micBtn.__vysperBound=true; micBtn.addEventListener('click', ()=>{ toggleOverlayMic(); }); }
         }
 
-        function escapeHtml(text) {
-            const div = document.createElement('div');
-            div.textContent = text;
-            return div.innerHTML;
+        // ---- Mic capture (overlay owns mic; chat window removed) ----
+        function concatPcmChunks(chunks){
+            if(!chunks||!chunks.length) return null;
+            try{ if(typeof Buffer!=='undefined' && Buffer.concat){ return Buffer.concat(chunks.map(c=>Buffer.isBuffer(c)?c:Buffer.from(c.buffer||c,c.byteOffset||0,c.byteLength||c.length))); } }catch(_){}
+            let total=0; for(const c of chunks) total+=c.byteLength||c.length||0;
+            const out=new Uint8Array(total); let off=0;
+            for(const c of chunks){ const u8=c instanceof Uint8Array?c:new Uint8Array(c.buffer||c,c.byteOffset||0,c.byteLength||c.length); out.set(u8,off); off+=u8.length; }
+            return out;
         }
-
-        // Handle window focus
-        window.addEventListener('focus', () => {
-            logger.info('LLM Response window focused');
-        });
-
-        // Handle window close
-        window.addEventListener('beforeunload', () => {
-            logger.info('LLM Response window closing');
-        });
-
-        // Copy response hotkey (Ctrl+Shift+Y) and unified keyboard handling
-        document.addEventListener('keydown', (e) => {
-            if (e.ctrlKey && e.shiftKey && (e.key === 'y' || e.key === 'Y')) {
-                e.preventDefault();
-                copyResponsePanelText();
+        function toU8(buf){ if(!buf) return null; if(typeof Buffer!=='undefined'&&Buffer.isBuffer(buf)) return new Uint8Array(buf.buffer,buf.byteOffset,buf.byteLength); if(buf instanceof Uint8Array) return buf; if(ArrayBuffer.isView(buf)) return new Uint8Array(buf.buffer,buf.byteOffset,buf.byteLength); if(buf instanceof ArrayBuffer) return new Uint8Array(buf); return null; }
+        function downsampleInt16To8k(buffer, fromRate=16000, toRate=8000){
+            const u8=toU8(buffer); if(!u8) return buffer; const inSamples=Math.floor(u8.byteLength/2); if(inSamples<=0||toRate>=fromRate) return buffer;
+            const ratio=fromRate/toRate; const outLen=Math.max(1,Math.floor(inSamples/ratio));
+            const input=new Int16Array(u8.buffer,u8.byteOffset,inSamples); const output=new Int16Array(outLen);
+            for(let i=0;i<outLen;i++){ const start=Math.floor(i*ratio), end=Math.min(inSamples,Math.floor((i+1)*ratio)); let sum=0,count=0; for(let j=start;j<end;j++){sum+=input[j];count++;} output[i]=count?Math.max(-32768,Math.min(32767,Math.round(sum/count))):input[Math.min(start,inSamples-1)]; }
+            const outU8=new Uint8Array(output.buffer); try{ if(typeof Buffer!=='undefined') return Buffer.from(outU8); }catch(_){} return outU8;
+        }
+        function encodeWavPcm16Mono(pcmInt16Buffer, sampleRate=8000){
+            const pcmU8=toU8(pcmInt16Buffer)||new Uint8Array(0); const pcmByteLength=pcmU8.byteLength;
+            const header=new ArrayBuffer(44); const view=new DataView(header); let o=0; const ws=(s)=>{for(let i=0;i<s.length;i++) view.setUint8(o++,s.charCodeAt(i));};
+            ws('RIFF'); view.setUint32(o,36+pcmByteLength,true); o+=4; ws('WAVE'); ws('fmt '); view.setUint32(o,16,true); o+=4; view.setUint16(o,1,true); o+=2; view.setUint16(o,1,true); o+=2;
+            view.setUint32(o,sampleRate,true); o+=4; view.setUint32(o,sampleRate*2,true); o+=4; view.setUint16(o,2,true); o+=2; view.setUint16(o,16,true); o+=2; ws('data'); view.setUint32(o,pcmByteLength,true); o+=4;
+            const wavU8=new Uint8Array(44+pcmByteLength); wavU8.set(new Uint8Array(header),0); wavU8.set(pcmU8,44);
+            try{ if(typeof Buffer!=='undefined') return Buffer.from(wavU8); }catch(_){} return wavU8;
+        }
+        async function startOverlayMic(){
+            if (mic.isRecording || mic.isTranscribing) return;
+            try{
+                const stream = await navigator.mediaDevices.getUserMedia({ audio:{ sampleRate:16000, channelCount:1, echoCancellation:true, noiseSuppression:true, autoGainControl:true }, video:false });
+                mic.micStream=stream; mic.sysStream=null;
+                try{
+                    const sys = await navigator.mediaDevices.getDisplayMedia({ video:true, audio:true });
+                    const hasAudio = sys.getAudioTracks && sys.getAudioTracks().length>0;
+                    if(!hasAudio){ sys.getTracks().forEach(t=>t.stop()); }
+                    else { sys.getVideoTracks().forEach(t=>{ t.stop(); sys.removeTrack(t); }); mic.sysStream=sys; }
+                }catch(_){}
+                const Ctx=window.AudioContext||window.webkitAudioContext; mic.audioContext=new Ctx({sampleRate:16000});
+                mic.mixedGain=mic.audioContext.createGain(); mic.mixedGain.gain.value=1.0;
+                mic.micSource=mic.audioContext.createMediaStreamSource(stream); mic.micSource.connect(mic.mixedGain);
+                if (mic.sysStream){ try{ mic.sysSource=mic.audioContext.createMediaStreamSource(mic.sysStream); mic.sysSource.connect(mic.mixedGain); }catch(_){} }
+                mic.analyser=mic.audioContext.createAnalyser(); mic.analyser.fftSize=256; mic.mixedGain.connect(mic.analyser);
+                mic.processor=mic.audioContext.createScriptProcessor(4096,1,1); mic.pcmChunks=[];
+                mic.processor.onaudioprocess=(e)=>{ if(!mic.isRecording) return; const input=e.inputBuffer.getChannelData(0); const pcm=new Int16Array(input.length); for(let i=0;i<input.length;i++){ const s=Math.max(-1,Math.min(1,input[i])); pcm[i]=s<0?s*0x8000:s*0x7fff; } try{ mic.pcmChunks.push(typeof Buffer!=='undefined'?Buffer.from(pcm.buffer):new Uint8Array(pcm.buffer)); }catch(_){ mic.pcmChunks.push(new Uint8Array(pcm.buffer)); } };
+                mic.mixedGain.connect(mic.processor); mic.processor.connect(mic.audioContext.destination);
+                mic.isRecording=true;
+                const badge=document.getElementById('screenshotQueueBadge'); if(badge){ badge.dataset.prev = badge.textContent; badge.textContent='🎙️ Recording... press Alt+R to stop & transcribe'; }
+                const micBtn=document.getElementById('overlay-mic-btn'); if(micBtn){ micBtn.textContent='🎤'; micBtn.title='Stop & transcribe (Alt+R)'; micBtn.classList.add('recording'); micBtn.classList.remove('transcribing'); }
+            }catch(e){ console.warn('Mic start failed', e); cleanupOverlayMic(); mic.isRecording=false; const micBtn=document.getElementById('overlay-mic-btn'); if(micBtn){ micBtn.textContent='🎤'; micBtn.title='Start/Stop mic (Alt+R)'; micBtn.classList.remove('recording','transcribing'); } }
+        }
+        function cleanupOverlayMic(){
+            try{ mic.processor?.disconnect(); }catch(_){} try{ mic.micSource?.disconnect(); }catch(_){} try{ mic.sysSource?.disconnect(); }catch(_){}
+            try{ mic.mixedGain?.disconnect(); }catch(_){} try{ mic.analyser?.disconnect(); }catch(_){}
+            try{ mic.micStream?.getTracks?.().forEach(t=>t.stop()); }catch(_){} try{ mic.sysStream?.getTracks?.().forEach(t=>t.stop()); }catch(_){}
+            try{ mic.audioContext?.close?.(); }catch(_){} 
+            mic.processor=mic.analyser=mic.micSource=mic.sysSource=mic.mixedGain=mic.audioContext=mic.micStream=mic.sysStream=null; mic.pcmChunks=[];
+        }
+        function computePcmRms(int16Buffer){
+            const u8 = toU8(int16Buffer); if(!u8 || u8.byteLength < 2) return 0;
+            const samples = Math.floor(u8.byteLength / 2);
+            const view = new Int16Array(u8.buffer, u8.byteOffset, samples);
+            let sumSq = 0;
+            for (let i=0; i<samples; i++){ const s=view[i]/32768; sumSq += s*s; }
+            return Math.sqrt(sumSq / Math.max(1, samples));
+        }
+        async function stopOverlayMicAndTranscribe(){
+            if(!mic.isRecording) return; mic.isRecording=false;
+            const badge=document.getElementById('screenshotQueueBadge'); if(badge && badge.dataset.prev) badge.textContent=badge.dataset.prev;
+            const micBtn=document.getElementById('overlay-mic-btn'); if(micBtn){ micBtn.textContent='...'; micBtn.title='Transcribing...'; micBtn.classList.remove('recording'); micBtn.classList.add('transcribing'); }
+            const fullPcm=concatPcmChunks(mic.pcmChunks); cleanupOverlayMic();
+            const pcmU8 = toU8(fullPcm);
+            const durationSec = pcmU8 ? (pcmU8.byteLength / 2 / 16000) : 0;
+            const rms = computePcmRms(fullPcm);
+            if(!pcmU8 || pcmU8.byteLength < 2 || durationSec < 0.4 || rms < 0.003){
+                const input=getOverlayQuestionInput();
+                if(input){ input.placeholder = 'No speech detected — check mic/system audio'; setTimeout(()=>{ input.placeholder='Type or record a question... (Enter to send, Shift+Enter for newline)'; }, 2500); }
+                mic.isTranscribing=false;
+                if(micBtn){ micBtn.textContent='🎤'; micBtn.title='Start/Stop mic (Alt+R)'; micBtn.classList.remove('recording','transcribing'); }
                 return;
             }
-            if (!isInteractive) return;
-            
-            const activeElement = document.activeElement;
-            let targetElement = null;
-            
-            // Find the currently focused scrollable element
-            for (let element of scrollableElements) {
-                if (element === activeElement || element.contains(activeElement)) {
-                    targetElement = element;
-                    break;
+            mic.isTranscribing=true;
+            try{
+                const pcm8k=downsampleInt16To8k(fullPcm,16000,8000);
+                const wav=encodeWavPcm16Mono(pcm8k,8000);
+                const result = await (window.electronAPI?.transcribePcmAudio ? window.electronAPI.transcribePcmAudio(wav) : Promise.resolve(''));
+                const transcriptText = typeof result === 'string'
+                    ? result
+                    : (result && typeof result.text === 'string' ? result.text : '');
+                const cleaned = String(transcriptText || '').trim();
+                if (!cleaned || cleaned === '[object Object]') return;
+                if(cleaned !== '[SILENCE]'){
+                    const input=getOverlayQuestionInput();
+                    if(input){ const sep=input.value && !/\s$/.test(input.value)?' ':' '; input.value = input.value ? (input.value+sep+cleaned) : cleaned; syncOverlayQuestionInput(input.value,'overlay'); input.focus(); }
+                } else {
+                    const input=getOverlayQuestionInput();
+                    if(input){ input.placeholder='No speech detected'; setTimeout(()=>{ input.placeholder='Type or record a question... (Enter to send, Shift+Enter for newline)'; }, 2500); }
                 }
-            }
-            
-            // Default to first scrollable element if none focused
-            if (!targetElement && scrollableElements.length > 0) {
-                targetElement = scrollableElements[0];
-            }
-            
-            if (!targetElement) return;
-            
-            const scrollAmount = 50; // Pixels to scroll
-            
-            switch(e.key) {
-                case 'ArrowUp':
-                    e.preventDefault();
-                    targetElement.scrollBy({ top: -scrollAmount, behavior: 'smooth' });
-                    break;
-                case 'ArrowDown':
-                    e.preventDefault();
-                    targetElement.scrollBy({ top: scrollAmount, behavior: 'smooth' });
-                    break;
-                case 'ArrowLeft':
-                    e.preventDefault();
-                    targetElement.scrollBy({ left: -scrollAmount, behavior: 'smooth' });
-                    break;
-                case 'ArrowRight':
-                    e.preventDefault();
-                    targetElement.scrollBy({ left: scrollAmount, behavior: 'smooth' });
-                    break;
-                case 'PageUp':
-                    e.preventDefault();
-                    targetElement.scrollBy({ top: -targetElement.clientHeight * 0.8, behavior: 'smooth' });
-                    break;
-                case 'PageDown':
-                    e.preventDefault();
-                    targetElement.scrollBy({ top: targetElement.clientHeight * 0.8, behavior: 'smooth' });
-                    break;
-                case 'Home':
-                    e.preventDefault();
-                    targetElement.scrollTo({ top: 0, behavior: 'smooth' });
-                    break;
-                case 'End':
-                    e.preventDefault();
-                    targetElement.scrollTo({ top: targetElement.scrollHeight, behavior: 'smooth' });
-                    break;
-            }
-        });
+            }catch(e){ console.warn('Transcription failed', e); }
+            finally { mic.isTranscribing=false; const micBtn=document.getElementById('overlay-mic-btn'); if(micBtn){ micBtn.textContent='🎤'; micBtn.title='Start/Stop mic (Alt+R)'; micBtn.classList.remove('recording','transcribing'); } }
+        }
+        function toggleOverlayMic(){ if(mic.isRecording) stopOverlayMicAndTranscribe(); else startOverlayMic(); }
 
-        // Add verification function to ensure content is properly displayed
-        function verifyDisplayState() {
-            const loadingElement = document.getElementById('loading');
-            const responseElement = document.getElementById('response-content');
-            
-            const isLoadingHidden = loadingElement ? loadingElement.classList.contains('hidden') : true;
-            const isContentVisible = responseElement ? !responseElement.classList.contains('hidden') : false;
-            
-            console.log('Display state verification:', {
-                loadingHidden: isLoadingHidden,
-                contentVisible: isContentVisible,
-                windowVisible: !document.hidden
-            });
-            
-            if (!isLoadingHidden || !isContentVisible) {
-                console.warn('Display state inconsistent - forcing correction');
-                if (loadingElement) {
-                    loadingElement.classList.add('hidden');
-                    loadingElement.style.display = 'none';
-                }
-                if (responseElement) {
-                    responseElement.classList.remove('hidden');
-                }
-            }
+        function initClickThroughStealth(){
+            let lastIgnore = null;
+            const sendIgnore = (ignore) => {
+                if (lastIgnore === ignore) return;
+                lastIgnore = ignore;
+                try { window.api?.send?.('overlay-set-ignore-mouse-events', !!ignore); } catch (_) {}
+            };
+            // Keep overlay interactive while cursor is inside the overlay window for scrolling/selection.
+            // Restore click-through when cursor leaves so desktop apps remain usable.
+            document.addEventListener('mouseenter', () => sendIgnore(false), { passive: true });
+            document.addEventListener('mousemove', () => sendIgnore(false), { passive: true });
+            document.addEventListener('mouseleave', () => sendIgnore(true), { passive: true });
+            window.addEventListener('blur', () => sendIgnore(true));
+            sendIgnore(false);
         }
 
-        // Add global debugging function
-        window.debugLLMWindow = function() {
-            logger.debug('=== LLM Window Debug Info ===');
-            logger.debug('Current layout:', currentLayout);
-            logger.debug('Has code:', hasCode);
-            logger.debug('Is interactive:', isInteractive);
-            logger.debug('Scrollable elements:', scrollableElements.length);
-            
-            const loadingElement = document.getElementById('loading');
-            const responseElement = document.getElementById('response-content');
-        };
+        function setupEventListeners(){
+            if(!window.electronAPI) return;
+            window.electronAPI.onInteractionModeChanged?.((isInteractiveMode)=>{ isInteractive=!!isInteractiveMode; document.body.classList.toggle('interactive-scrolling',isInteractive); if(isInteractive) enableScrolling(); else disableScrolling(); });
+            window.electronAPI.receive?.('clear-response-panel', ()=>{ window.__pendingQuestionLabel = window.__pendingQuestionLabel || 'Screenshot / Question'; });
+            window.electronAPI.receive?.('stream-llm-token', (eventOrPayload, maybePayload)=>{
+                const payload=ipcPayload(eventOrPayload, maybePayload);
+                const token = typeof payload==='string' ? payload : (payload?.token ?? payload?.chunk ?? payload?.text ?? '');
+                if(!token) return; setOverlayAnswerButtonState(true); hideLoadingState(); appendTokenToActiveCard(token);
+            });
+            window.electronAPI.receive?.('stream-chat-end', ()=>{ finalizeActiveCard(null); });
+            window.electronAPI.receive?.('speech-status-update', (eventOrPayload, maybePayload)=>{
+                const payload=ipcPayload(eventOrPayload, maybePayload);
+                const text = typeof payload==='string' ? payload : (payload?.status || payload?.message || '');
+                if (text && /^error\b|response error|failed|quota|exhausted|transcription failed/i.test(String(text))) finalizeActiveCard(String(text));
+            });
+            window.electronAPI.receive?.('screenshot-queue-updated', (eventOrPayload, maybePayload)=>{
+                const payload=ipcPayload(eventOrPayload, maybePayload)||{}; const badge=document.getElementById('screenshotQueueBadge');
+                if(!badge) return; const count=payload?.count||0; badge.textContent = payload?.message || ('📸 Screenshots Queued: '+count+' (Press Ctrl+Enter to Solve)');
+            });
+            window.electronAPI.receive?.('question-input-sync', (eventOrPayload, maybePayload)=>{
+                const payload=ipcPayload(eventOrPayload, maybePayload); const data = payload && typeof payload==='object' ? payload : {text: payload};
+                if (data?.source === 'overlay' || data?.source === 'overlay-submitted') return;
+                const input=getOverlayQuestionInput(); if(!input) return; const next=String(data?.text==null?'':data.text); if (input.value!==next) input.value=next;
+            });
+            window.electronAPI.receive?.('submit-question-trigger', ()=>submitOverlayQuestion());
+            window.electronAPI.receive?.('trigger-mic-toggle', ()=>toggleOverlayMic());
+            window.electronAPI.receive?.('start-renderer-recognition', ()=>{ if(!mic.isRecording) startOverlayMic(); });
+            window.electronAPI.receive?.('stop-renderer-recognition', ()=>{ if(mic.isRecording) stopOverlayMicAndTranscribe(); });
+
+            window.electronAPI.onDisplayLlmResponse?.((event, data)=>{
+                const response = (typeof data==='string') ? data : (data?.content || data?.response);
+                if(!response) return; if(!activeCard || !activeAnswerPre) ensureCard('[Response]'); pendingStreamText=String(response); finalizeActiveCard(null);
+            });
+            window.electronAPI.onShowLoading?.(()=>{ hideLoadingState(); });
+
+            const copyBtn=document.getElementById('overlay-copy-btn') || document.getElementById('copy-response-btn'); if(copyBtn) copyBtn.addEventListener('click',(e)=>{ e.preventDefault(); copyResponsePanelText(); });
+            wireOverlayQuestionControls(); setupScrolling(); initClickThroughStealth();
+        }
+
+        function showLoadingState(){ /* append-only */ }
+        function hideLoadingState(){ const l=document.getElementById('loading'); if(l){ l.classList.add('hidden'); l.style.display='none'; } document.getElementById('response-content')?.classList.remove('hidden'); }
+        function setupScrolling(){ setTimeout(()=>{ scrollableElements=[document.querySelector('.full-content-inner')].filter(Boolean); scrollableElements.forEach(el=>{ el.setAttribute('tabindex','0'); }); if(isInteractive) enableScrolling(); },100); }
+        function enableScrolling(){ scrollableElements.forEach(el=>{ if(el) el.style.scrollBehavior='smooth'; }); }
+        function disableScrolling(){}
+        function verifyDisplayState(){ hideLoadingState(); }
+
+        window.addEventListener('DOMContentLoaded', ()=>{ if(window.electronAPI) setupEventListeners(); else setTimeout(()=>{ if(window.electronAPI) setupEventListeners(); }, 500); });
+        document.addEventListener('keydown', (e)=>{ if(e.ctrlKey && e.shiftKey && (e.key==='y'||e.key==='Y')){ e.preventDefault(); copyResponsePanelText(); } });
     </script>
 </body>
 </html>

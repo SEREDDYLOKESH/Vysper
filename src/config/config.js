@@ -1,11 +1,11 @@
 require('dotenv').config();
 const config = require('../core/config');
 
-// Gemini API key pool (free-tier rotation). Populate via .env:
+// Gemini API key pool (free-tier rotation). Populate via .env or dashboard profile:
 // GEMINI_API_KEY_1=...
 // GEMINI_API_KEY_2=...
 // GEMINI_API_KEY_3=...
-const API_KEYS = [
+let API_KEYS = [
   process.env.GEMINI_API_KEY_1,
   process.env.GEMINI_API_KEY_2,
   process.env.GEMINI_API_KEY_3,
@@ -13,6 +13,39 @@ const API_KEYS = [
 ].filter((k) => typeof k === 'string' && k.trim().length > 0 && !k.includes('YOUR_') && !k.includes('your_'));
 
 let activeKeyIndex = 0;
+
+function sanitizeKey(k) {
+  return typeof k === 'string' ? k.trim() : '';
+}
+
+function setApiKeys(keys = []) {
+  const next = Array.isArray(keys) ? keys.map(sanitizeKey).filter(Boolean) : [];
+  const unique = [];
+  const seen = new Set();
+  for (const k of next) {
+    if (k.includes('YOUR_') || k.includes('your_')) continue;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    unique.push(k);
+  }
+  if (unique.length > 0) {
+    API_KEYS = unique;
+    activeKeyIndex = 0;
+  }
+  return getApiKeys();
+}
+
+function getApiKeys() {
+  return [...API_KEYS];
+}
+
+function getApiKeysMasked() {
+  return API_KEYS.map((k, idx) => {
+    const s = String(k || '');
+    const tail = s.slice(-4);
+    return { slot: idx + 1, masked: s ? `${'*'.repeat(Math.max(0, s.length - 4))}${tail}` : '', configured: !!s };
+  });
+}
 
 function getApiKey() {
   if (API_KEYS.length > 0) {
@@ -71,7 +104,7 @@ const FALLBACK_MODELS = ['gemini-3.5-flash', 'gemini-3.8-flash'];
 
 const GENERATION_CONFIG = {
   temperature: 0.1,
-  maxOutputTokens: 2048,
+  maxOutputTokens: 350,
   topP: 0.95,
 };
 
@@ -79,12 +112,15 @@ module.exports = {
   getApiKey,
   getActiveApiKey,
   rotateApiKey,
+  setApiKeys,
+  getApiKeys,
+  getApiKeysMasked,
   isQuotaOrRateLimitError,
   withApiKeyRotation,
   PRIMARY_MODEL,
   MODEL_NAME,
   FALLBACK_MODELS,
-  API_KEYS,
+  get API_KEYS() { return API_KEYS; },
   GENERATION_CONFIG,
   ConfigManager: config.ConfigManager,
   get: (key) => config.get(key),

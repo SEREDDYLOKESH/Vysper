@@ -1,6 +1,39 @@
 require("dotenv").config();
 
-const { app, BrowserWindow, globalShortcut, session, ipcMain } = require("electron");
+process.on('uncaughtException', (err) => {
+  console.error('[BOOT][uncaughtException]', err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[BOOT][unhandledRejection]', reason);
+});
+
+console.log('[BOOT] step 0: process started', { pid: process.pid, argv: process.argv, cwd: process.cwd(), __dirname });
+
+const { app, BrowserWindow, globalShortcut, session, ipcMain, clipboard } = require("electron");
+
+console.log('[BOOT] step 1: electron required', { hasApp: !!app, electronVersion: process.versions.electron });
+
+let gotSingleInstanceLock = true;
+try {
+  if (app && typeof app.requestSingleInstanceLock === 'function') {
+    gotSingleInstanceLock = app.requestSingleInstanceLock();
+    console.log('[BOOT] step 2: single-instance lock', { gotSingleInstanceLock });
+    if (!gotSingleInstanceLock) {
+      console.error('[BOOT] another instance holds lock; quitting');
+      app.quit();
+    } else {
+      app.on('second-instance', () => {
+        console.log('[BOOT] second-instance event');
+        try {
+          const wins = BrowserWindow.getAllWindows();
+          wins.forEach(w => { if (!w.isDestroyed()) { w.show(); w.focus(); } });
+        } catch (e) { console.error('[BOOT] second-instance focus failed', e); }
+      });
+    }
+  }
+} catch (e) {
+  console.error('[BOOT] single-instance lock error', e);
+}
 
 // Enable audio capture & speech APIs in Chromium
 if (app && app.commandLine) {
@@ -24,19 +57,19 @@ const sessionManager = require("./src/managers/session.manager");
 class ApplicationController {
   constructor() {
     this.isReady = false;
-    this.activeSkill = config.get("activeSkill") || "dsa";
+    this.activeSkill = 'General'; // skills removed; kept for compatibility
     this.codingLanguage = config.get("codingLanguage") || "javascript";
     this.currentQuestionText = "";
     this._isSubmittingQuestion = false;
     this._submitQuestionLockUntil = 0;
     this._activeGenerationId = 0;
+    this.profilePath = null;
+    this.profile = this._defaultProfile();
 
     // Window configurations for reference
     this.windowConfigs = {
-      main: { title: "Vysper" },
-      chat: { title: "Chat" },
       llmResponse: { title: "AI Response" },
-      settings: { title: "Settings" },
+      dashboard: { title: "Vysper Dashboard" },
     };
 
     this.setupStealth();
@@ -64,8 +97,13 @@ class ApplicationController {
   }
 
   setupEventHandlers() {
+    console.log('[BOOT] step 3: setupEventHandlers');
     if (app && typeof app.whenReady === 'function') {
-      app.whenReady().then(() => this.onAppReady());
+      app.whenReady().then(() => {
+        console.log('[BOOT] step 4: app.whenReady resolved');
+        if (!gotSingleInstanceLock) { console.log('[BOOT] skipping init - no single instance lock'); return; }
+        return this.onAppReady();
+      }).catch(err => console.error('[BOOT] whenReady/onAppReady error', err));
       app.on("window-all-closed", () => this.onWindowAllClosed());
       app.on("activate", () => this.onActivate());
       app.on("will-quit", () => this.onWillQuit());
@@ -89,12 +127,17 @@ class ApplicationController {
     });
 
     try {
+      console.log('[BOOT] step 5: onAppReady begin');
       this.setupPermissions();
 
       // Small delay to ensure desktop/space detection is accurate
       await new Promise((resolve) => setTimeout(resolve, 200));
 
+      console.log('[BOOT] step 6: initializing windows');
       await windowManager.initializeWindows();
+      console.log('[BOOT] step 7: windows initialized', {
+        windows: Object.keys(windowManager.getWindowStats?.().windows || {})
+      });
       this.setupGlobalShortcuts();
 
       // Initialize default stealth mode with terminal icon
@@ -108,6 +151,30 @@ class ApplicationController {
       });
 
       sessionManager.addEvent("Application started");
+
+      // Load persisted dashboard profile (resumes, company context, API keys) and apply to runtime
+      try {
+        this._loadProfile();
+        this._applyProfileToRuntime(this.profile);
+      } catch (e) {
+        logger.warn('Profile load/apply failed on startup', { error: e.message });
+      }
+
+      // Launch Frontend Dashboard on startup for profile/resume/context/key setup
+      try {
+        const dash = windowManager.showDashboardWindow();
+        if (dash && !dash.isDestroyed()) {
+          dash.center();
+          dash.show();
+          dash.focus();
+        }
+      } catch (e) { console.error('[Main] Failed to show dashboard on startup', e); }
+      try {
+        const llm = windowManager.getWindow('llmResponse');
+        if (llm && !llm.isDestroyed()) {
+          llm.showInactive ? llm.showInactive() : llm.show();
+        }
+      } catch (e) { console.error('[Main] Failed to show overlay on startup', e); }
 
       // Automatic startup diagnostics disabled to conserve free-tier API quota.
       // Run diagnostics explicitly via Ctrl+Shift+D or a diagnostics/test action.
@@ -177,7 +244,6 @@ class ApplicationController {
     const shortcuts = {
       // Spec-required/global hotkeys
       "CommandOrControl+Shift+H": () => toggleMainOverlayWindows(),        // Toggle entire main overlay (header + response)
-      "CommandOrControl+Shift+C": () => toggleWindowByName('chat'),        // Toggle side chat window visibility
       "CommandOrControl+Shift+S": async () => {                            // Capture screenshot and queue it (no auto-submit)
         try {
           await this.handleScreenshotCapture();
@@ -185,7 +251,7 @@ class ApplicationController {
           logger.error('Screenshot capture (queue) shortcut failed', { error: error.message });
         }
       },
-      "Alt+R": () => this.toggleSpeechRecognition(),                       // Toggle live voice recording state
+      "Alt+R": () => this.toggleSpeechRecognition(),                       // Toggle live voice recording state (overlay mic)
       "CommandOrControl+Shift+X": () => this.clearConversationHistory('shortcut'), // Clear follow-up context / new topic
 
       // Screenshot queue submit/clear + question submit
@@ -199,7 +265,7 @@ class ApplicationController {
       "CommandOrControl+Shift+I": () => windowManager.toggleInteraction(),
       "CommandOrControl+Shift+D": () => this.runSystemDiagnostics(),
       "CommandOrControl+Shift+\\": () => this.clearScreenshotBufferAndSession(),
-      "CommandOrControl+,": () => windowManager.showSettings(),
+      "CommandOrControl+,": () => windowManager.showDashboardWindow(),
       "Alt+A": () => windowManager.toggleInteraction(),
       "CommandOrControl+Shift+T": () => windowManager.forceAlwaysOnTopForAllWindows(),
       "CommandOrControl+Shift+Alt+T": () => {
@@ -290,6 +356,7 @@ class ApplicationController {
   }
 
   setupIPCHandlers() {
+    this.setupDashboardIPC();
     if (!ipcMain || typeof ipcMain.handle !== 'function') {
       return;
     }
@@ -350,66 +417,25 @@ class ApplicationController {
 
     ipcMain.on('speech-final-transcript', async (event, transcriptText) => {
       console.log('Received voice transcript:', transcriptText);
-
-      const chatWindow = windowManager.getWindow('chat');
-      const llmWindow = windowManager.getWindow('llmResponse');
-      const mainWindow = llmWindow || windowManager.getWindow('main');
-      const currentActiveSkill = this.activeSkill || 'dsa';
-
-      // 1. Send user transcript to chat window UI
-      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-        chatWindow.webContents.send('add-chat-message', { sender: 'Interviewer', text: transcriptText });
-      }
-
-      // Add user transcript to session memory and broadcast
+      const overlay = windowManager.getWindow('llmResponse');
+      if (!overlay || overlay.isDestroyed()) return;
       sessionManager.addUserInput(transcriptText, 'speech');
       windowManager.broadcastToAllWindows('transcription-received', { text: transcriptText });
-
-      // Show LLM loading indicator on overlay
       windowManager.showLLMLoading();
-
-      // 2. Pass transcript to LLM service to generate an answer with real-time streaming
       try {
         let accumulatedResponse = '';
         const response = await llmService.generateResponseText(
           transcriptText,
-          currentActiveSkill,
+          'General',
           (chunk, isFirst, fullText) => {
             accumulatedResponse = fullText;
-            windowManager.streamLLMChunk(chunk, isFirst, fullText, { skill: currentActiveSkill });
-            if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-              chatWindow.webContents.send('llm-stream-chunk', {
-                chunk,
-                isFirst,
-                fullText,
-                metadata: { skill: currentActiveSkill }
-              });
-            }
+            windowManager.streamLLMChunk(chunk, isFirst, fullText);
           }
         );
-
         const responseText = typeof response === 'string' ? response : (response?.response || response?.content || accumulatedResponse || '');
-
-        // 3. Display answer on main response overlay window
-        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-          mainWindow.webContents.send('display-llm-response', responseText);
-        }
-
-        if (llmWindow && !llmWindow.isDestroyed() && llmWindow !== mainWindow && llmWindow.webContents) {
-          llmWindow.webContents.send('display-llm-response', responseText);
-        }
-
-        windowManager.showLLMResponse(responseText, { skill: currentActiveSkill });
-
-        this.broadcastTranscriptionLLMResponse({
-          response: responseText,
-          metadata: { skill: currentActiveSkill }
-        });
-
-        sessionManager.addModelResponse(responseText, {
-          skill: currentActiveSkill,
-          isTranscriptionResponse: true
-        });
+        windowManager.showLLMResponse(responseText);
+        this.broadcastTranscriptionLLMResponse({ response: responseText, metadata: {} });
+        sessionManager.addModelResponse(responseText, { isTranscriptionResponse: true });
       } catch (err) {
         console.error('Failed to generate answer from speech transcript:', err);
       }
@@ -442,6 +468,15 @@ class ApplicationController {
     });
     safeHandle('submit-question', async (event, userText) => this.submitQuestionFromOverlayOrChat(userText));
 
+    const copyLatest = (text) => {
+      const clean = String(text || '').replace(/\n?Done\s*$/i, '').trim();
+      if (clean) clipboard.writeText(clean);
+      return { success: true };
+    };
+    ipcMain.removeAllListeners('copy-latest-answer');
+    ipcMain.on('copy-latest-answer', (_event, text) => copyLatest(text));
+    safeHandle('copy-latest-answer', async (_event, text) => copyLatest(text));
+
     // Handle Voice Recording Toggle (single stateful path)
     ipcMain.on('toggle-voice-recording', () => {
       this.toggleSpeechRecognition();
@@ -455,7 +490,8 @@ class ApplicationController {
     ipcMain.removeAllListeners('transcribe-pcm-audio');
     ipcMain.on('transcribe-pcm-audio', async (event, fullPCMBuffer) => {
       try {
-        const text = await llmService.transcribeAudioPCM(fullPCMBuffer);
+        const raw = await llmService.transcribeAudioPCM(fullPCMBuffer);
+        const text = typeof raw === 'string' ? raw : (raw?.text ? String(raw.text) : '');
         event.sender?.send?.('voice-transcription-result', { text });
       } catch (err) {
         logger.error('PCM transcription failed', { error: err.message });
@@ -464,7 +500,8 @@ class ApplicationController {
     });
     safeHandle('transcribe-pcm-audio', async (event, fullPCMBuffer) => {
       try {
-        const text = await llmService.transcribeAudioPCM(fullPCMBuffer);
+        const raw = await llmService.transcribeAudioPCM(fullPCMBuffer);
+        const text = typeof raw === 'string' ? raw : (raw?.text ? String(raw.text) : '');
         // Do not also emit voice-transcription-result here; invoke caller receives the return value.
         return { text };
       } catch (err) {
@@ -477,7 +514,8 @@ class ApplicationController {
     ipcMain.removeAllListeners('process-pcm-audio-submit');
     ipcMain.on('process-pcm-audio-submit', async (event, fullPCMBuffer) => {
       try {
-        const text = await llmService.transcribeAudioPCM(fullPCMBuffer);
+        const raw = await llmService.transcribeAudioPCM(fullPCMBuffer);
+        const text = typeof raw === 'string' ? raw : (raw?.text ? String(raw.text) : '');
         event.sender?.send?.('voice-transcription-result', { text });
         windowManager.broadcastToAllWindows('speech-status', { status: 'Transcript ready (editable)' });
       } catch (err) {
@@ -488,10 +526,6 @@ class ApplicationController {
     });
 
     ipcMain.on('speech-status-update', (event, status) => {
-      const chatWindow = windowManager.getWindow('chat');
-      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-        chatWindow.webContents.send('speech-status-update', status);
-      }
     });
 
     ipcMain.on('run-system-diagnostics', async (event) => {
@@ -552,21 +586,21 @@ class ApplicationController {
     });
 
     ipcMain.handle("resize-window", (event, { width, height }) => {
-      const mainWindow = windowManager.getWindow("main");
-      if (mainWindow) {
-        mainWindow.setSize(width, height);
+      const overlayWindow = windowManager.getWindow('llmResponse');
+      if (overlayWindow) {
+        overlayWindow.setSize(width, height);
         logger.debug("Main window resized", { width, height });
       }
       return { success: true };
     });
 
     ipcMain.handle("move-window", (event, { deltaX, deltaY }) => {
-      const mainWindow = windowManager.getWindow("main");
-      if (mainWindow) {
-        const [currentX, currentY] = mainWindow.getPosition();
+      const overlayWindow = windowManager.getWindow('llmResponse');
+      if (overlayWindow) {
+        const [currentX, currentY] = overlayWindow.getPosition();
         const newX = currentX + deltaX;
         const newY = currentY + deltaY;
-        mainWindow.setPosition(newX, newY);
+        overlayWindow.setPosition(newX, newY);
         logger.debug("Main window moved", {
           deltaX,
           deltaY,
@@ -598,24 +632,8 @@ class ApplicationController {
     });
 
     ipcMain.handle("send-chat-message", async (event, text) => {
-      // Add chat message to session memory
-      sessionManager.addUserInput(text, 'chat');
-      logger.debug('Chat message added to session memory', { textLength: text.length });
-      
-      // Process typed message with LLM in the same way as transcribed text
-      setTimeout(async () => {
-        try {
-          const sessionHistory = sessionManager.getOptimizedHistory();
-          await this.processTranscriptionWithLLM(text, sessionHistory);
-        } catch (error) {
-          logger.error("Failed to process chat message with LLM", {
-            error: error.message,
-            text: text.substring(0, 100)
-          });
-        }
-      }, 500);
-      
-      return { success: true };
+      // Unified manual chat submit (overlay/dashboard/legacy callers)
+      return await this.submitQuestionFromOverlayOrChat(text);
     });
 
     ipcMain.handle("get-skill-prompt", (event, skillName) => {
@@ -690,17 +708,7 @@ class ApplicationController {
 
     // Settings handlers
     ipcMain.handle("show-settings", () => {
-      windowManager.showSettings();
-
-      // Send current settings to the settings window
-      const settingsWindow = windowManager.getWindow("settings");
-      if (settingsWindow) {
-        const currentSettings = this.getSettings();
-        setTimeout(() => {
-          settingsWindow.webContents.send("load-settings", currentSettings);
-        }, 100);
-      }
-
+      windowManager.showDashboardWindow();
       return { success: true };
     });
 
@@ -716,18 +724,8 @@ class ApplicationController {
       return this.updateAppIcon(iconKey);
     });
 
-    ipcMain.handle("update-active-skill", (event, skill) => {
-      this.activeSkill = skill;
-      try { llmService.clearConversationHistory(); } catch (_) {}
-      try { sessionManager.setActiveSkill(skill); } catch (_) {}
-      windowManager.broadcastToAllWindows("skill-changed", { skill });
-      windowManager.broadcastToAllWindows("skill-mode-changed", { skill });
-      const chatWindow = windowManager.getWindow('chat');
-      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-        chatWindow.webContents.send('conversation-history-cleared', { reason: 'skill-mode-changed', skill });
-      }
-      return { success: true, conversationHistoryCleared: true };
-    });
+    // Skills removed: keep compatibility no-op
+    ipcMain.handle("update-active-skill", () => ({ success: true, removed: true }));
 
     ipcMain.handle("restart-app-for-stealth", () => {
       // Force restart the app to ensure stealth name changes take effect
@@ -784,32 +782,18 @@ class ApplicationController {
       }
     });
 
-    // Handle close settings
+    // Handle close settings (legacy; settings window removed)
     ipcMain.on("close-settings", () => {
-      const settingsWindow = windowManager.getWindow("settings");
-      if (settingsWindow) {
-        settingsWindow.hide();
-      }
+      try { windowManager.hideDashboardWindow(); } catch (_) {}
     });
 
-    // Handle save settings (synchronous)
+    // Handle save settings (synchronous, legacy)
     ipcMain.on("save-settings", (event, settings) => {
       this.saveSettings(settings);
     });
 
-    // Handle update skill
-    ipcMain.on("update-skill", (event, skill) => {
-      const previousSkill = this.activeSkill;
-      this.activeSkill = skill;
-      try { llmService.clearConversationHistory(); } catch (_) {}
-      try { sessionManager.setActiveSkill(skill); } catch (_) {}
-      windowManager.broadcastToAllWindows("skill-updated", { skill });
-      windowManager.broadcastToAllWindows("skill-mode-changed", { skill, previousSkill });
-      const chatWindow = windowManager.getWindow('chat');
-      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-        chatWindow.webContents.send('conversation-history-cleared', { reason: 'skill-mode-changed', skill });
-      }
-    });
+    // Skills removed: compatibility no-op
+    ipcMain.on("update-skill", () => {});
 
     // Handle quit app (alternative method)
     ipcMain.on("quit-app", () => {
@@ -825,39 +809,39 @@ class ApplicationController {
         process.exit(1);
       }
     });
+
+    // Stealth click-through: renderer tells main when cursor is over interactive overlay regions
+    ipcMain.on('overlay-set-ignore-mouse-events', (_event, ignore, options = {}) => {
+      const win = windowManager.getWindow('llmResponse');
+      if (!win || win.isDestroyed()) return;
+      try {
+        if (ignore) win.setIgnoreMouseEvents(true, { forward: true });
+        else win.setIgnoreMouseEvents(false);
+      } catch (_) {}
+    });
   }
 
   toggleOverlayWindows() {
-    const windows = BrowserWindow.getAllWindows().filter((win) => !win.isDestroyed());
-    const anyVisible = windows.some((win) => win.isVisible());
-
-    windows.forEach((win) => {
-      if (anyVisible) {
-        win.hide();
-      } else {
-        win.show();
-      }
-    });
-
-    if (typeof windowManager.isVisible !== "undefined") {
-      windowManager.isVisible = !anyVisible;
-    }
-
-    logger.info("Overlay visibility toggled via global shortcut", {
-      hidden: anyVisible,
-      windowCount: windows.length,
-    });
+    const overlay = windowManager.getWindow('llmResponse');
+    if (!overlay || overlay.isDestroyed()) return;
+    const visible = overlay.isVisible();
+    if (visible) overlay.hide();
+    else windowManager.showOnCurrentDesktop(overlay, 'llmResponse');
+    if (typeof windowManager.isVisible !== 'undefined') windowManager.isVisible = !visible;
+    logger.info('Overlay visibility toggled', { hidden: visible });
   }
 
   toggleSpeechRecognition() {
-    // Manual voice-to-editable-text: toggle mic capture/transcription in chat renderer
+    // Manual voice-to-editable-text: toggle mic capture/transcription in main overlay
     try {
-      windowManager.showChatWindow();
-      const chatWindow = windowManager.getWindow('chat');
-      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-        chatWindow.webContents.send('trigger-mic-toggle');
+      const overlayWindow = windowManager.getWindow('llmResponse');
+      if (overlayWindow && !overlayWindow.isDestroyed()) {
+        if (!overlayWindow.isVisible() && typeof windowManager.showOnCurrentDesktop === 'function') {
+          windowManager.showOnCurrentDesktop(overlayWindow);
+        }
+        overlayWindow.webContents.send('trigger-mic-toggle');
       }
-      logger.info("Voice transcription toggle triggered (manual start/stop)", { hasChatWindow: !!chatWindow });
+      logger.info("Voice transcription toggle triggered (manual start/stop)", { hasOverlay: !!overlayWindow });
     } catch (error) {
       logger.error("Error toggling voice transcription:", error);
     }
@@ -868,9 +852,13 @@ class ApplicationController {
     windowManager.broadcastToAllWindows('question-input-sync', { text: this.currentQuestionText, source });
   }
 
-  async submitQuestionFromOverlayOrChat(text) {
-    const question = String(text == null ? this.currentQuestionText : text || '').trim();
-    if (!question) return { success: false, error: 'Empty question' };
+  async submitQuestionFromOverlayOrChat(payload) {
+    let raw = payload;
+    if (raw && typeof raw === 'object') {
+      raw = raw.text ?? raw.question ?? raw.transcript ?? '';
+    }
+    const question = String(raw == null ? this.currentQuestionText : raw).trim();
+    if (!question || question === '[object Object]') return { success: false, error: 'Empty question' };
 
     const now = Date.now();
     if (this._isSubmittingQuestion && now < (this._submitQuestionLockUntil || 0)) {
@@ -881,73 +869,45 @@ class ApplicationController {
 
     const requestId = (this._activeGenerationId = (this._activeGenerationId || 0) + 1);
     const isActive = () => requestId === this._activeGenerationId;
+    const overlay = windowManager.getWindow('llmResponse');
 
-    const mainWindow = windowManager.getWindow('llmResponse') || windowManager.getWindow('main');
-    const chatWindow = windowManager.getWindow('chat');
-    const currentSkill = this.activeSkill || 'General';
-
-    // Clear queued question inputs immediately
     this.currentQuestionText = '';
     windowManager.broadcastToAllWindows('question-input-sync', { text: '', source: 'submitted' });
-
     if (!isActive()) return { success: false, error: 'Superseded' };
 
-    // Ensure chat shows user question and fresh assistant answer card (append-only history)
-    if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-      chatWindow.webContents.send('add-chat-message', { sender: 'You', text: question });
-      chatWindow.webContents.send('clear-response-panel');
-    }
-    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-      mainWindow.webContents.send('clear-response-panel');
+    if (overlay && !overlay.isDestroyed() && overlay.webContents) {
+      overlay.webContents.send('clear-response-panel');
     }
 
     let accumulatedResponse = '';
     try {
-      const stream = await llmService.streamAnswerFromText(question, currentSkill);
+      const stream = await llmService.streamAnswerFromText(question, 'General');
       for await (const chunk of stream) {
-        if (!isActive()) {
-          return { success: false, error: 'Superseded', stale: true, requestId };
-        }
+        if (!isActive()) return { success: false, error: 'Superseded', stale: true, requestId };
         const token = typeof chunk?.text === 'function' ? chunk.text() : (chunk?.text || chunk || '');
         if (!token) continue;
         accumulatedResponse += token;
-
-        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-          mainWindow.webContents.send('stream-llm-token', token);
-        }
-        if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-          chatWindow.webContents.send('stream-chat-token', token);
+        if (overlay && !overlay.isDestroyed() && overlay.webContents) {
+          overlay.webContents.send('stream-llm-token', token);
         }
       }
 
-      if (!isActive()) {
-        return { success: false, error: 'Superseded', stale: true, requestId };
-      }
-
+      if (!isActive()) return { success: false, error: 'Superseded', stale: true, requestId };
       const finalResponse = accumulatedResponse.trim();
-      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-        chatWindow.webContents.send('stream-chat-end');
-      }
-      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-        mainWindow.webContents.send('stream-chat-end');
+      if (overlay && !overlay.isDestroyed() && overlay.webContents) {
+        overlay.webContents.send('stream-chat-end');
       }
       if (finalResponse) {
         sessionManager.addUserInput(question, 'chat');
-        sessionManager.addModelResponse(finalResponse, { skill: currentSkill });
+        sessionManager.addModelResponse(finalResponse);
       }
       return { success: true, response: finalResponse, requestId };
     } catch (err) {
-      if (!isActive()) {
-        return { success: false, error: 'Superseded', stale: true, requestId };
-      }
+      if (!isActive()) return { success: false, error: 'Superseded', stale: true, requestId };
       logger.error('Question submit failed', { error: err.message });
-      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-        chatWindow.webContents.send('speech-status-update', `Error: ${err.message}`);
-        chatWindow.webContents.send('stream-chat-end');
-      }
-      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-        mainWindow.webContents.send('speech-status-update', `Error: ${err.message}`);
-        mainWindow.webContents.send('stream-chat-end');
+      if (overlay && !overlay.isDestroyed() && overlay.webContents) {
+        overlay.webContents.send('speech-status-update', `Error: ${err.message}`);
+        overlay.webContents.send('stream-chat-end');
       }
       return { success: false, error: err.message, requestId };
     } finally {
@@ -989,11 +949,6 @@ class ApplicationController {
       } else if (llmService && Array.isArray(llmService.conversationHistory)) {
         llmService.conversationHistory = [];
       }
-      const chatWindow = windowManager.getWindow('chat');
-      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-        chatWindow.webContents.send('conversation-history-cleared', { reason });
-        chatWindow.webContents.send('speech-status-update', 'Conversation context cleared. New topic ready.');
-      }
       windowManager.broadcastToAllWindows('conversation-history-cleared', { reason });
       logger.info('LLM conversation history cleared', { reason });
       return { success: true, reason };
@@ -1003,105 +958,10 @@ class ApplicationController {
     }
   }
 
-  handleUpArrow() {
-    const isInteractive = windowManager.getWindowStats().isInteractive;
-
-    if (isInteractive) {
-      // Interactive mode: Navigate to previous skill
-      this.navigateSkill(-1);
-    } else {
-      // Non-interactive mode: Move window up
-      windowManager.moveBoundWindows(0, -20);
-    }
-  }
-
-  handleDownArrow() {
-    const isInteractive = windowManager.getWindowStats().isInteractive;
-
-    if (isInteractive) {
-      // Interactive mode: Navigate to next skill
-      this.navigateSkill(1);
-    } else {
-      // Non-interactive mode: Move window down
-      windowManager.moveBoundWindows(0, 20);
-    }
-  }
-
-  handleLeftArrow() {
-    const isInteractive = windowManager.getWindowStats().isInteractive;
-
-    if (!isInteractive) {
-      // Non-interactive mode: Move window left
-      windowManager.moveBoundWindows(-20, 0);
-    }
-    // Interactive mode: Left arrow does nothing
-  }
-
-  handleRightArrow() {
-    const isInteractive = windowManager.getWindowStats().isInteractive;
-
-    if (!isInteractive) {
-      // Non-interactive mode: Move window right
-      windowManager.moveBoundWindows(20, 0);
-    }
-    // Interactive mode: Right arrow does nothing
-  }
-
-  navigateSkill(direction) {
-    const availableSkills = [
-      "general",
-      "programming",
-      "dsa",
-      "core-cs",
-      "system-design",
-      "behavioral",
-      "data-science",
-      "sales",
-      "presentation",
-      "negotiation",
-      "devops",
-    ];
-
-    const currentIndex = availableSkills.indexOf(this.activeSkill);
-    if (currentIndex === -1) {
-      logger.warn("Current skill not found in available skills", {
-        currentSkill: this.activeSkill,
-        availableSkills,
-      });
-      return;
-    }
-
-    // Calculate new index with wrapping
-    let newIndex = currentIndex + direction;
-    if (newIndex >= availableSkills.length) {
-      newIndex = 0; // Wrap to beginning
-    } else if (newIndex < 0) {
-      newIndex = availableSkills.length - 1; // Wrap to end
-    }
-
-    const newSkill = availableSkills[newIndex];
-    const previousSkill = this.activeSkill;
-    this.activeSkill = newSkill;
-
-    // Reset LLM multi-turn context when switching topics/skill modes
-    try { llmService.clearConversationHistory(); } catch (_) {}
-    // Update session manager with the new skill
-    sessionManager.setActiveSkill(newSkill);
-
-    logger.info("Skill navigated via global shortcut", {
-      from: availableSkills[currentIndex],
-      to: newSkill,
-      direction: direction > 0 ? "down" : "up",
-    });
-
-    // Broadcast the skill change to all windows
-    windowManager.broadcastToAllWindows("skill-updated", { skill: newSkill });
-    windowManager.broadcastToAllWindows("skill-mode-changed", { skill: newSkill, previousSkill });
-    const chatWindow = windowManager.getWindow('chat');
-    if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-      chatWindow.webContents.send('conversation-history-cleared', { reason: 'skill-mode-changed', skill: newSkill });
-    }
-  }
+  handleUpArrow() { windowManager.moveBoundWindows(0, -20); }
+  handleDownArrow() { windowManager.moveBoundWindows(0, 20); }
+  handleLeftArrow() { windowManager.moveBoundWindows(-20, 0); }
+  handleRightArrow() { windowManager.moveBoundWindows(20, 0); }
 
   getSkillDisplayName(skill) {
     const skillDisplayNames = {
@@ -1128,7 +988,7 @@ class ApplicationController {
     }
 
     // Hide overlay briefly during capture so Vysper doesn't block problem text
-    const overlayNames = ['main', 'llmResponse', 'chat'];
+    const overlayNames = ['main', 'llmResponse'];
     const visibleOverlays = overlayNames
       .map((name) => windowManager.getWindow(name))
       .filter((win) => win && !win.isDestroyed() && win.isVisible());
@@ -1219,17 +1079,12 @@ class ApplicationController {
         imageCount: count
       });
 
-      const mainWindow = windowManager.getWindow('llmResponse') || windowManager.getWindow('main');
-      const chatWindow = windowManager.getWindow('chat');
+      const overlayWindow = windowManager.getWindow('llmResponse');
 
       // New question: clear main overlay + reset chat active answer target (chat history remains append-only)
-      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-        mainWindow.webContents.send('clear-response-panel');
+      if (overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.webContents) {
+        overlayWindow.webContents.send('clear-response-panel');
       }
-      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-        chatWindow.webContents.send('clear-response-panel');
-      }
-
       let accumulatedResponse = '';
       let isFirst = true;
 
@@ -1240,27 +1095,11 @@ class ApplicationController {
         if (!token) continue;
         accumulatedResponse += token;
 
-        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-          mainWindow.webContents.send('stream-llm-token', token);
+        if (overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.webContents) {
+          overlayWindow.webContents.send('stream-llm-token', token);
         }
-        if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-          chatWindow.webContents.send('stream-chat-token', token);
-        }
-
         windowManager.streamLLMChunk(token, isFirst, accumulatedResponse, { skill: currentSkill, imageCount: count });
-        if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-          chatWindow.webContents.send('llm-stream-chunk', {
-            chunk: token,
-            isFirst,
-            fullText: accumulatedResponse,
-            metadata: { skill: currentSkill, imageCount: count }
-          });
-        }
         isFirst = false;
-      }
-
-      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-        chatWindow.webContents.send('stream-chat-end');
       }
 
       const finalResponse = accumulatedResponse.trim();
@@ -1295,10 +1134,6 @@ class ApplicationController {
         }
       );
 
-      const chatWindow = windowManager.getWindow('chat');
-      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-        chatWindow.webContents.send('stream-chat-end');
-      }
 
       sessionManager.addConversationEvent({
         role: 'system',
@@ -1406,33 +1241,21 @@ class ApplicationController {
         programmingLanguage: needsProgrammingLanguage ? this.codingLanguage : null
       };
 
-      const mainWindow = windowManager.getWindow('llmResponse') || windowManager.getWindow('main');
-      const chatWindow = windowManager.getWindow('chat');
+      const overlayWindow = windowManager.getWindow('llmResponse');
 
       // Clear both windows prior to generating
-      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-        mainWindow.webContents.send('clear-response-panel');
+      if (overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.webContents) {
+        overlayWindow.webContents.send('clear-response-panel');
       }
-      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-        chatWindow.webContents.send('clear-response-panel');
-      }
-
       const llmResult = await llmService.generateResponse(
         imageBase64,
         resolvedContext,
         (token) => {
-          if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
-            mainWindow.webContents.send('stream-llm-token', token);
-          }
-          if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-            chatWindow.webContents.send('stream-chat-token', token);
+          if (overlayWindow && !overlayWindow.isDestroyed() && overlayWindow.webContents) {
+            overlayWindow.webContents.send('stream-llm-token', token);
           }
         }
       );
-
-      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-        chatWindow.webContents.send('stream-chat-end');
-      }
 
       logger.info("LLM processing completed, showing response", {
         responseLength: llmResult.response.length,
@@ -1539,7 +1362,6 @@ class ApplicationController {
       };
 
       // 2. Call generateResponse(cleanText, skillContext) with streaming
-      const chatWindow = windowManager.getWindow('chat');
       let accumulatedResponse = '';
 
       const llmResult = await llmService.generateResponse(
@@ -1548,14 +1370,6 @@ class ApplicationController {
         (chunk, isFirst, fullText) => {
           accumulatedResponse = fullText;
           windowManager.streamLLMChunk(chunk, isFirst, fullText, { skill: effectiveSkill });
-          if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-            chatWindow.webContents.send('llm-stream-chunk', {
-              chunk,
-              isFirst,
-              fullText,
-              metadata: { skill: effectiveSkill }
-            });
-          }
         }
       );
 
@@ -1664,7 +1478,6 @@ class ApplicationController {
       windowManager.showLLMLoading();
       windowManager.broadcastToAllWindows('speech-status', { status: 'Generating AI answer...' });
 
-      const chatWindow = windowManager.getWindow('chat');
       let accumulatedResponse = '';
 
       // 2. Call single-pass generateAnswerFromAudio with real-time streaming
@@ -1674,14 +1487,6 @@ class ApplicationController {
         (chunk, isFirst, fullText) => {
           accumulatedResponse = fullText;
           windowManager.streamLLMChunk(chunk, isFirst, fullText, { skill: effectiveSkill });
-          if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-            chatWindow.webContents.send('llm-stream-chunk', {
-              chunk,
-              isFirst,
-              fullText,
-              metadata: { skill: effectiveSkill }
-            });
-          }
         }
       );
 
@@ -1805,9 +1610,9 @@ class ApplicationController {
       this.onAppReady();
     } else {
       // When app is activated, ensure windows appear on current desktop
-      const mainWindow = windowManager.getWindow("main");
-      if (mainWindow && mainWindow.isVisible()) {
-        windowManager.showOnCurrentDesktop(mainWindow);
+      const overlayWindow = windowManager.getWindow('llmResponse');
+      if (overlayWindow && overlayWindow.isVisible()) {
+        windowManager.showOnCurrentDesktop(overlayWindow);
       }
 
       // Also handle other visible windows
@@ -1829,6 +1634,283 @@ class ApplicationController {
     logger.info("Application shutting down", {
       sessionEvents: sessionStats.eventCount,
       sessionSize: sessionStats.approximateSize,
+    });
+  }
+
+  _defaultProfile() {
+    return {
+      version: 1,
+      activeResumeId: '',
+      resumes: [],
+      companyContext: {
+        company: '',
+        role: '',
+        location: '',
+        jobDescription: '',
+      },
+      apiKeys: {
+        primary: '',
+        backup2: '',
+        backup3: '',
+      },
+    };
+  }
+
+  _getProfilePath() {
+    if (this.profilePath) return this.profilePath;
+    const path = require('path');
+    this.profilePath = path.join(app.getPath('userData'), 'vysper-profile.json');
+    return this.profilePath;
+  }
+
+  _normalizeProfile(raw) {
+    const base = this._defaultProfile();
+    const p = raw && typeof raw === 'object' ? raw : {};
+    const ctx = p.companyContext && typeof p.companyContext === 'object' ? p.companyContext : {};
+    const keys = p.apiKeys && typeof p.apiKeys === 'object' ? p.apiKeys : {};
+    const resumes = Array.isArray(p.resumes) ? p.resumes.filter(r => r && typeof r === 'object').map((r, i) => ({
+      id: String(r.id || `resume_${Date.now()}_${i}`),
+      name: String(r.name || `Resume ${i + 1}`).slice(0, 120),
+      fileName: String(r.fileName || '').slice(0, 200),
+      text: String(r.text || '').slice(0, 50000),
+      updatedAt: r.updatedAt || new Date().toISOString(),
+    })) : [];
+    const activeResumeId = resumes.some(r => r.id === p.activeResumeId) ? p.activeResumeId : (resumes[0]?.id || '');
+    return {
+      ...base,
+      activeResumeId,
+      resumes,
+      companyContext: {
+        company: String(ctx.company || '').slice(0, 120),
+        role: String(ctx.role || '').slice(0, 120),
+        location: String(ctx.location || '').slice(0, 120),
+        jobDescription: String(ctx.jobDescription || ctx.jobNotes || '').slice(0, 8000),
+      },
+      apiKeys: {
+        primary: String(keys.primary || keys.GEMINI_API_KEY_1 || '').trim(),
+        backup2: String(keys.backup2 || keys.GEMINI_API_KEY_2 || '').trim(),
+        backup3: String(keys.backup3 || keys.GEMINI_API_KEY_3 || '').trim(),
+      },
+    };
+  }
+
+  _loadProfile() {
+    try {
+      const fs = require('fs');
+      const p = this._getProfilePath();
+      if (fs.existsSync(p)) {
+        const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+        this.profile = this._normalizeProfile(raw);
+      } else {
+        this.profile = this._defaultProfile();
+      }
+    } catch (e) {
+      logger.warn('Failed to load profile, using defaults', { error: e.message });
+      this.profile = this._defaultProfile();
+    }
+    return this.profile;
+  }
+
+  _saveProfile(profile = this.profile) {
+    this.profile = this._normalizeProfile(profile);
+    const fs = require('fs');
+    const p = this._getProfilePath();
+    fs.mkdirSync(require('path').dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify(this.profile, null, 2), 'utf8');
+    return this.profile;
+  }
+
+  _getActiveResume() {
+    const p = this.profile || this._defaultProfile();
+    return p.resumes.find(r => r.id === p.activeResumeId) || null;
+  }
+
+  _buildInterviewContextFromProfile(profile = this.profile) {
+    const p = this._normalizeProfile(profile);
+    const activeResumeObj = (p.resumes || []).find(r => r.id === p.activeResumeId) || (p.resumes || [])[0] || null;
+    const resumeText = activeResumeObj?.text || activeResumeObj?.content || p.resumeText || '';
+    return {
+      resumeText,
+      resumeName: activeResumeObj?.name || '',
+      company: p.companyContext?.company || p.company || '',
+      role: p.companyContext?.role || p.role || '',
+      location: p.companyContext?.location || p.location || '',
+      notes: p.companyContext?.jobDescription || p.companyContext?.jobNotes || p.notes || '',
+      jobDescription: p.companyContext?.jobDescription || p.companyContext?.jobNotes || p.notes || '',
+    };
+  }
+
+  _applyProfileToRuntime(profile = this.profile) {
+    const p = this._normalizeProfile(profile);
+    this.profile = p;
+    // Apply API keys to config/runtime (dashboard replaces .env)
+    try {
+      const { setApiKeys } = require('./src/config/config');
+      const keys = [p.apiKeys.primary, p.apiKeys.backup2, p.apiKeys.backup3].filter(Boolean);
+      if (keys.length) {
+        setApiKeys(keys);
+        llmService.initializeClient(keys[0]);
+      }
+    } catch (e) {
+      logger.warn('Failed to apply profile API keys', { error: e.message });
+    }
+    // Pre-compile and cache interview context in LLM service for low-latency injection
+    try {
+      const ctx = this._buildInterviewContextFromProfile(p);
+      if (llmService && typeof llmService.setInterviewContext === 'function') {
+        llmService.setInterviewContext(ctx);
+      }
+      console.log(`[Context Active] Resume: ${ctx.resumeName || '(none)'} (${String(ctx.resumeText || '').length} chars) | Company: ${ctx.company || '(none)'} | Role: ${ctx.role || '(none)'}`);
+    } catch (e) {
+      logger.warn('Failed to apply interview context', { error: e.message });
+    }
+    return this.getDashboardState();
+  }
+
+  getDashboardState() {
+    const p = this._normalizeProfile(this.profile || this._defaultProfile());
+    const activeResume = p.resumes.find(r => r.id === p.activeResumeId) || null;
+    const masked = (k) => {
+      const s = String(k || '');
+      if (!s) return '';
+      return `${'*'.repeat(Math.max(0, s.length - 4))}${s.slice(-4)}`;
+    };
+    return {
+      profile: {
+        activeResumeId: p.activeResumeId,
+        resumes: p.resumes.map(r => ({ id: r.id, name: r.name, fileName: r.fileName, updatedAt: r.updatedAt, textChars: (r.text || '').length })),
+        companyContext: { ...p.companyContext },
+        apiKeys: {
+          primary: p.apiKeys.primary,
+          backup2: p.apiKeys.backup2,
+          backup3: p.apiKeys.backup3,
+          primaryMasked: masked(p.apiKeys.primary),
+          backup2Masked: masked(p.apiKeys.backup2),
+          backup3Masked: masked(p.apiKeys.backup3),
+        },
+      },
+      activeResume: activeResume ? { id: activeResume.id, name: activeResume.name, fileName: activeResume.fileName } : null,
+      interviewContext: this._buildInterviewContextFromProfile(p),
+      llmStats: (() => { try { return llmService.getStats ? llmService.getStats() : {}; } catch (_) { return {}; } })(),
+    };
+  }
+
+  async _parseResumeFile(filePath) {
+    const fs = require('fs');
+    const path = require('path');
+    const ext = path.extname(filePath || '').toLowerCase();
+    const buf = fs.readFileSync(filePath);
+    if (ext === '.txt' || ext === '.md') {
+      return buf.toString('utf8');
+    }
+    if (ext === '.pdf') {
+      try {
+        const pdfParse = require('pdf-parse');
+        const data = await pdfParse(buf);
+        return String(data?.text || '').trim();
+      } catch (e) {
+        throw new Error(`PDF parse failed. Ensure pdf-parse is installed. ${e.message}`);
+      }
+    }
+    if (ext === '.docx') {
+      try {
+        const mammoth = require('mammoth');
+        const result = await mammoth.extractRawText({ buffer: buf });
+        return String(result?.value || '').trim();
+      } catch (e) {
+        throw new Error(`DOCX parse failed. Ensure mammoth is installed. ${e.message}`);
+      }
+    }
+    throw new Error('Unsupported resume format. Use .pdf, .docx, or .txt');
+  }
+
+  setupDashboardIPC() {
+    const { dialog } = require('electron');
+    const safeHandle = (channel, fn) => {
+      try { ipcMain.removeHandler(channel); } catch (_) {}
+      ipcMain.handle(channel, fn);
+    };
+
+    safeHandle('dashboard-open', async () => { windowManager.showDashboardWindow(); return { success: true }; });
+    safeHandle('dashboard-get-state', async () => this.getDashboardState());
+    safeHandle('dashboard-save-api-keys', async (_e, keys = {}) => {
+      const p = this._normalizeProfile(this.profile);
+      p.apiKeys = {
+        primary: String(keys.primary || keys.GEMINI_API_KEY_1 || p.apiKeys.primary || '').trim(),
+        backup2: String(keys.backup2 || keys.GEMINI_API_KEY_2 || p.apiKeys.backup2 || '').trim(),
+        backup3: String(keys.backup3 || keys.GEMINI_API_KEY_3 || p.apiKeys.backup3 || '').trim(),
+      };
+      this._saveProfile(p);
+      this._applyProfileToRuntime(p);
+      return { success: true, state: this.getDashboardState() };
+    });
+    const saveCompanyContext = async (_e, ctx = {}) => {
+      const p = this._normalizeProfile(this.profile);
+      p.companyContext = {
+        company: String(ctx.company || ctx.targetCompany || '').slice(0, 120),
+        role: String(ctx.role || ctx.targetRole || '').slice(0, 120),
+        location: String(ctx.location || ctx.targetLocation || '').slice(0, 120),
+        jobDescription: String(ctx.jobDescription || ctx.jobNotes || ctx.techStackNotes || '').slice(0, 8000),
+      };
+      this._saveProfile(p);
+      this._applyProfileToRuntime(p);
+      windowManager.broadcastToAllWindows('interview-context-updated', this._buildInterviewContextFromProfile(p));
+      return { success: true, state: this.getDashboardState() };
+    };
+    safeHandle('dashboard-save-company-context', saveCompanyContext);
+    safeHandle('update-interview-context', saveCompanyContext);
+    safeHandle('dashboard-upload-resume', async (_e, payload = {}) => {
+      const fs = require('fs');
+      const path = require('path');
+      let filePath = payload.filePath;
+      if (!filePath) {
+        const res = await dialog.showOpenDialog({
+          properties: ['openFile'],
+          filters: [{ name: 'Resumes', extensions: ['pdf', 'docx', 'txt', 'md'] }],
+        });
+        if (res.canceled || !res.filePaths?.[0]) return { success: false, canceled: true };
+        filePath = res.filePaths[0];
+      }
+      const text = await this._parseResumeFile(filePath);
+      const trimmed = String(text || '').replace(/\r\n/g, '\n').trim();
+      if (!trimmed) throw new Error('Resume text was empty after parsing.');
+      const p = this._normalizeProfile(this.profile);
+      const name = String(payload.name || path.basename(filePath, path.extname(filePath))).slice(0, 120);
+      const resume = {
+        id: `resume_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        name,
+        fileName: path.basename(filePath),
+        text: trimmed.slice(0, 50000),
+        updatedAt: new Date().toISOString(),
+      };
+      p.resumes.push(resume);
+      if (payload.setActive !== false) p.activeResumeId = resume.id;
+      this._saveProfile(p);
+      this._applyProfileToRuntime(p);
+      return { success: true, state: this.getDashboardState(), resumeId: resume.id };
+    });
+    safeHandle('dashboard-set-active-resume', async (_e, resumeId) => {
+      const p = this._normalizeProfile(this.profile);
+      if (!p.resumes.some(r => r.id === resumeId)) throw new Error('Resume not found');
+      p.activeResumeId = resumeId;
+      this._saveProfile(p);
+      this._applyProfileToRuntime(p);
+      return { success: true, state: this.getDashboardState() };
+    });
+    safeHandle('dashboard-delete-resume', async (_e, resumeId) => {
+      const p = this._normalizeProfile(this.profile);
+      p.resumes = p.resumes.filter(r => r.id !== resumeId);
+      if (p.activeResumeId === resumeId) p.activeResumeId = p.resumes[0]?.id || '';
+      this._saveProfile(p);
+      this._applyProfileToRuntime(p);
+      return { success: true, state: this.getDashboardState() };
+    });
+    safeHandle('dashboard-launch-overlay', async () => {
+      const win = windowManager.getWindow('llmResponse');
+      if (win && !win.isDestroyed()) windowManager.showOnCurrentDesktop(win);
+      const dash = windowManager.getWindow('dashboard');
+      if (dash && !dash.isDestroyed()) dash.minimize();
+      return { success: true };
     });
   }
 
@@ -1870,14 +1952,7 @@ class ApplicationController {
         this.codingLanguage = settings.codingLanguage;
         config.set('codingLanguage', settings.codingLanguage);
       }
-      if (settings.activeSkill) {
-        this.activeSkill = settings.activeSkill;
-        config.set('activeSkill', settings.activeSkill);
-        // Broadcast skill change to all windows
-        windowManager.broadcastToAllWindows("skill-updated", {
-          skill: settings.activeSkill,
-        });
-      }
+      // Skills removed - ignore activeSkill setting
       if (settings.appIcon) {
         this.appIcon = settings.appIcon;
         config.set('appIcon', settings.appIcon);
@@ -2089,10 +2164,6 @@ class ApplicationController {
 
       console.log('=== VYSPER SYSTEM DIAGNOSTICS REPORT ===', report);
 
-      const chatWindow = windowManager.getWindow('chat');
-      if (chatWindow && !chatWindow.isDestroyed() && chatWindow.webContents) {
-        chatWindow.webContents.send('diagnostics-report', report);
-      }
       return report;
     } catch (error) {
       logger.error('Failed to run system diagnostics', { error: error.message });
